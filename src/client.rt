@@ -1,0 +1,140 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Blocking HTTP/1.1 client for outbound calls.
+
+use std::io::BufReader;
+use std::net::TcpStream;
+use std::time::Duration;
+
+use crate::error::Error;
+use crate::limits::Limits;
+use crate::method::Method;
+use crate::read::read_response;
+use crate::request::Request;
+use crate::response::Response;
+use crate::uri::Uri;
+use crate::url::Url;
+use crate::write::write_request;
+use crate::HeaderMap;
+use crate::Version;
+
+/// HTTP client with size limits and a connection timeout.
+#[derive(Clone, Debug)]
+pub struct Client {
+    limits: Limits,
+    timeout: Duration,
+}
+
+impl Client {
+    /// Client with default limits and a 30 second timeout.
+    pub fn new() -> Client {
+        Client {
+            limits: Limits::new(),
+            timeout: Duration::from_secs(30),
+        }
+    }
+
+    /// Client with caller-chosen limits and timeout.
+    pub fn with_config(limits: Limits, timeout: Duration) -> Client {
+        Client { limits, timeout }
+    }
+
+    /// GET `url` and return the response.
+    pub fn get(&self, url: &str) -> Result<Response, Error> {
+        self.send(Method::Get, url, &HeaderMap::new(), &[])
+    }
+
+    /// POST `body` to `url` and return the response.
+    pub fn post(&self, url: &str, body: &[u8]) -> Result<Response, Error> {
+        self.send(Method::Post, url, &HeaderMap::new(), body)
+    }
+
+    /// Send `method` to `url` with `headers` and `body`.
+    pub fn send(
+        &self,
+        method: Method,
+        url: &str,
+        headers: &HeaderMap,
+        body: &[u8],
+    ) -> Result<Response, Error> {
+        if body.len() > self.limits.max_body_bytes {
+            return Err(Error::BodyTooLarge);
+        }
+        let url = Url::parse(url)?;
+        let stream = TcpStream::connect((url.host(), url.port()))?;
+        stream.set_read_timeout(Some(self.timeout))?;
+        stream.set_write_timeout(Some(self.timeout))?;
+        let mut request = Request::new(
+            method,
+            Uri::parse(url.target())?,
+            Version::Http11,
+            headers.clone(),
+            body.to_vec(),
+        );
+        request.set_header("Host", &url.host_header());
+        request.set_header("Connection", "close");
+        let mut writer = stream.try_clone()?;
+        write_request(&mut writer, &request)?;
+        let mut reader = BufReader::new(stream);
+        read_response(&mut reader, &self.limits)
+    }
+}
+
+impl Default for Client {
+    fn default() -> Client {
+        Client::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{write_response, StatusCode};
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn get_reads_the_peer_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let _ = crate::read_request(&mut reader, &Limits::new()).unwrap();
+            write_response(&mut stream, &Response::new(StatusCode::OK, b"ok")).unwrap();
+            let _ = stream.flush();
+        });
+        let client = Client::with_config(Limits::new(), Duration::from_secs(2));
+        let response = client
+            .get(&format!("http://127.0.0.1:{port}/health"))
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body(), b"ok");
+    }
+
+    #[test]
+    fn post_sends_the_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let request = crate::read_request(&mut reader, &Limits::new()).unwrap();
+            assert_eq!(request.body(), b"hi");
+            write_response(&mut stream, &Response::new(StatusCode::OK, request.body())).unwrap();
+        });
+        let client = Client::with_config(Limits::new(), Duration::from_secs(2));
+        let response = client
+            .post(&format!("http://127.0.0.1:{port}/echo"), b"hi")
+            .unwrap();
+        assert_eq!(response.body(), b"hi");
+    }
+
+    #[test]
+    fn rejects_https_urls() {
+        let error = Client::new().get("https://example.test/").unwrap_err();
+        assert_eq!(error.status_code(), 400);
+    }
+}

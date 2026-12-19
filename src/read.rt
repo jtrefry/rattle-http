@@ -7,8 +7,9 @@ use std::io::{BufRead, Read};
 
 use crate::error::Error;
 use crate::limits::Limits;
-use crate::parse::parse_request_head;
+use crate::parse::{parse_request_head, parse_response_head};
 use crate::request::Request;
+use crate::response::Response;
 
 /// Read one request from `reader`, honoring `limits`.
 pub fn read_request<R: BufRead>(reader: &mut R, limits: &Limits) -> Result<Request, Error> {
@@ -29,6 +30,45 @@ pub fn read_request<R: BufRead>(reader: &mut R, limits: &Limits) -> Result<Reque
         request.headers().clone(),
         body,
     ))
+}
+
+/// Read one response from `reader`, honoring `limits`.
+pub fn read_response<R: BufRead>(reader: &mut R, limits: &Limits) -> Result<Response, Error> {
+    let head = read_head(reader, limits.max_header_bytes)?;
+    let parsed = parse_response_head(&head)?;
+    let body = match parsed.content_length {
+        Some(length) => {
+            if length > limits.max_body_bytes {
+                return Err(Error::BodyTooLarge);
+            }
+            let mut body = vec![0; length];
+            if length > 0 {
+                reader.read_exact(&mut body)?;
+            }
+            body
+        }
+        None => read_until_eof(reader, limits.max_body_bytes)?,
+    };
+    let mut response = Response::new(parsed.response.status(), body);
+    for (name, value) in parsed.response.headers().iter() {
+        response.set_header(name, value);
+    }
+    Ok(response)
+}
+
+fn read_until_eof<R: Read>(reader: &mut R, max: usize) -> Result<Vec<u8>, Error> {
+    let mut body = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            return Ok(body);
+        }
+        if body.len() + n > max {
+            return Err(Error::BodyTooLarge);
+        }
+        body.extend_from_slice(&buf[..n]);
+    }
 }
 
 fn read_head<R: BufRead>(reader: &mut R, max: usize) -> Result<Vec<u8>, Error> {
@@ -104,5 +144,13 @@ mod tests {
         let mut reader = std::io::BufReader::new(stream);
         let error = read_request(&mut reader, &Limits::new()).unwrap_err();
         assert_eq!(error.status_code(), 408);
+    }
+
+    #[test]
+    fn reads_response_from_cursor() {
+        let bytes = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        let mut cursor = Cursor::new(bytes.as_slice());
+        let response = read_response(&mut cursor, &Limits::new()).unwrap();
+        assert_eq!(response.body(), b"ok");
     }
 }

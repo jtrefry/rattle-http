@@ -8,6 +8,8 @@ use crate::header::HeaderMap;
 use crate::limits::Limits;
 use crate::method::Method;
 use crate::request::Request;
+use crate::response::Response;
+use crate::status::StatusCode;
 use crate::uri::Uri;
 use crate::Version;
 
@@ -18,6 +20,15 @@ pub struct RequestHead {
     pub request: Request,
     /// Content-Length, or 0 when the header is absent.
     pub content_length: usize,
+}
+
+/// Parsed status line and headers, plus the declared body length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResponseHead {
+    /// Status, version, and headers. The body is empty.
+    pub response: Response,
+    /// Content-Length when the header is present.
+    pub content_length: Option<usize>,
 }
 
 /// Parse a request head: request line, headers, and the blank line.
@@ -74,6 +85,84 @@ pub fn parse_request(head: &[u8], body: &[u8], limits: &Limits) -> Result<Reques
         request.headers().clone(),
         body.to_vec(),
     ))
+}
+
+/// Parse a response head: status line, headers, and the blank line.
+pub fn parse_response_head(head: &[u8]) -> Result<ResponseHead, Error> {
+    let text = std::str::from_utf8(head).map_err(|_| Error::malformed("headers are not UTF-8"))?;
+    let text = text
+        .strip_suffix("\r\n\r\n")
+        .ok_or_else(|| Error::malformed("headers must end with a blank line"))?;
+    let mut lines = text.split("\r\n");
+    let status_line = lines
+        .next()
+        .ok_or_else(|| Error::malformed("missing status line"))?;
+    let (version, status) = parse_status_line(status_line)?;
+    let mut headers = HeaderMap::new();
+    for line in lines {
+        if line.is_empty() {
+            return Err(Error::malformed("empty header line"));
+        }
+        let (name, value) = line
+            .split_once(':')
+            .ok_or_else(|| Error::malformed("header missing colon"))?;
+        headers.append(name.trim(), value.trim())?;
+    }
+    if headers.get("transfer-encoding").is_some() {
+        return Err(Error::malformed("transfer-encoding is unsupported"));
+    }
+    let content_length = match headers.get("content-length") {
+        None => None,
+        Some(value) => Some(
+            value
+                .parse::<usize>()
+                .map_err(|_| Error::malformed("invalid Content-Length"))?,
+        ),
+    };
+    let mut response = Response::new(status, b"");
+    for (name, value) in headers.iter() {
+        response.set_header(name, value);
+    }
+    let _ = version;
+    Ok(ResponseHead {
+        response,
+        content_length,
+    })
+}
+
+/// Parse a complete response from head bytes and body bytes.
+pub fn parse_response(head: &[u8], body: &[u8], limits: &Limits) -> Result<Response, Error> {
+    if head.len() > limits.max_header_bytes {
+        return Err(Error::HeaderTooLarge);
+    }
+    if body.len() > limits.max_body_bytes {
+        return Err(Error::BodyTooLarge);
+    }
+    let parsed = parse_response_head(head)?;
+    if let Some(length) = parsed.content_length {
+        if length != body.len() {
+            return Err(Error::malformed("body length does not match Content-Length"));
+        }
+    }
+    let mut response = Response::new(parsed.response.status(), body);
+    for (name, value) in parsed.response.headers().iter() {
+        response.set_header(name, value);
+    }
+    Ok(response)
+}
+
+fn parse_status_line(line: &str) -> Result<(Version, StatusCode), Error> {
+    let mut parts = line.splitn(3, ' ');
+    let version = parts
+        .next()
+        .ok_or_else(|| Error::malformed("missing HTTP version"))?;
+    let code = parts
+        .next()
+        .ok_or_else(|| Error::malformed("missing status code"))?;
+    let code = code
+        .parse::<u16>()
+        .map_err(|_| Error::malformed("invalid status code"))?;
+    Ok((Version::parse(version)?, StatusCode::from_u16(code)?))
 }
 
 fn parse_request_line(line: &str) -> Result<(Method, Uri, Version), Error> {
@@ -142,5 +231,13 @@ mod tests {
             parse_request(GET_HEALTH, b"", &limits),
             Err(Error::HeaderTooLarge)
         ));
+    }
+
+    #[test]
+    fn parses_health_response() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n";
+        let response = parse_response(head, b"ok", &Limits::new()).unwrap();
+        assert_eq!(response.status(), crate::StatusCode::OK);
+        assert_eq!(response.body(), b"ok");
     }
 }
