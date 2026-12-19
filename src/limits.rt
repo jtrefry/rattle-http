@@ -1,7 +1,7 @@
 // Copyright 2026 James Trefry
 // SPDX-License-Identifier: MIT
 
-//! Fixed caps for header and body reads.
+//! Caps for header and body reads.
 
 /// Bound on request header and body size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,9 +15,14 @@ pub struct Limits {
 impl Limits {
     /// Caps for the first Tiny API slice.
     pub fn new() -> Limits {
+        Limits::with_caps(8 * 1024, 1024 * 1024)
+    }
+
+    /// Caps chosen by the caller.
+    pub fn with_caps(max_header_bytes: usize, max_body_bytes: usize) -> Limits {
         Limits {
-            max_header_bytes: 8 * 1024,
-            max_body_bytes: 1024 * 1024,
+            max_header_bytes,
+            max_body_bytes,
         }
     }
 }
@@ -37,5 +42,12 @@ mod tests {
         let limits = Limits::new();
         assert_eq!(limits.max_header_bytes, 8192);
         assert_eq!(limits.max_body_bytes, 1024 * 1024);
+    }
+
+    #[test]
+    fn with_caps_keeps_the_chosen_bounds() {
+        let limits = Limits::with_caps(128, 256);
+        assert_eq!(limits.max_header_bytes, 128);
+        assert_eq!(limits.max_body_bytes, 256);
     }
 }

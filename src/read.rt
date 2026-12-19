@@ -55,6 +55,7 @@ mod tests {
     use std::io::{Cursor, Write};
     use std::net::{TcpListener, TcpStream};
     use std::thread;
+    use std::time::Duration;
 
     #[test]
     fn reads_request_from_cursor() {
@@ -78,5 +79,30 @@ mod tests {
         let mut reader = std::io::BufReader::new(stream);
         let request = read_request(&mut reader, &Limits::new()).unwrap();
         assert_eq!(request.uri().path(), "/health");
+    }
+
+    #[test]
+    fn rejects_headers_over_the_cap() {
+        let bytes = b"GET /health HTTP/1.1\r\nHost: localhost\r\nX-Long: abcdefghij\r\n\r\n";
+        let mut cursor = Cursor::new(bytes.as_slice());
+        let error = read_request(&mut cursor, &Limits::with_caps(32, 1024)).unwrap_err();
+        assert_eq!(error.status_code(), 413);
+    }
+
+    #[test]
+    fn times_out_when_the_peer_sends_nothing() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (_stream, _) = listener.accept().unwrap();
+            thread::sleep(Duration::from_millis(400));
+        });
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let error = read_request(&mut reader, &Limits::new()).unwrap_err();
+        assert_eq!(error.status_code(), 408);
     }
 }

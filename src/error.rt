@@ -1,7 +1,7 @@
 // Copyright 2026 James Trefry
 // SPDX-License-Identifier: MIT
 
-//! Errors from HTTP parse, bounds, and IO.
+//! Errors from HTTP parse, bounds, timeouts, and IO.
 
 use std::fmt;
 use std::io;
@@ -19,6 +19,8 @@ pub enum Error {
     BodyTooLarge,
     /// The peer closed before a full message arrived.
     UnexpectedEof,
+    /// A read or write waited past the configured timeout.
+    Timeout,
 }
 
 impl Error {
@@ -31,6 +33,7 @@ impl Error {
     pub fn status_code(&self) -> u16 {
         match self {
             Error::HeaderTooLarge | Error::BodyTooLarge => 413,
+            Error::Timeout => 408,
             Error::UnexpectedEof | Error::Malformed(_) => 400,
             Error::Io(_) => 500,
         }
@@ -45,16 +48,17 @@ impl fmt::Display for Error {
             Error::HeaderTooLarge => write!(f, "HTTP headers are too large"),
             Error::BodyTooLarge => write!(f, "HTTP body is too large"),
             Error::UnexpectedEof => write!(f, "connection closed during HTTP message"),
+            Error::Timeout => write!(f, "HTTP request timed out"),
         }
     }
 }
 
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Error {
-        if error.kind() == io::ErrorKind::UnexpectedEof {
-            Error::UnexpectedEof
-        } else {
-            Error::Io(error)
+        match error.kind() {
+            io::ErrorKind::UnexpectedEof => Error::UnexpectedEof,
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Error::Timeout,
+            _ => Error::Io(error),
         }
     }
 }
@@ -69,5 +73,14 @@ mod tests {
         assert_eq!(Error::HeaderTooLarge.status_code(), 413);
         assert_eq!(Error::BodyTooLarge.status_code(), 413);
         assert_eq!(Error::UnexpectedEof.status_code(), 400);
+        assert_eq!(Error::Timeout.status_code(), 408);
+    }
+
+    #[test]
+    fn timed_out_io_becomes_timeout() {
+        let error = io::Error::new(io::ErrorKind::TimedOut, "slow");
+        assert_eq!(Error::from(error).status_code(), 408);
+        let blocked = io::Error::new(io::ErrorKind::WouldBlock, "wait");
+        assert_eq!(Error::from(blocked).status_code(), 408);
     }
 }
