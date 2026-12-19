@@ -5,7 +5,7 @@
 //!
 //! Names follow the Rust `http` and `hyper` crates. This slice covers the
 //! Tiny API goals: method, path and query, headers, status, buffered bodies,
-//! keep-alive, and Content-Length.
+//! keep-alive, Content-Length, size limits, and read timeouts.
 
 #![dialect(Rust)]
 

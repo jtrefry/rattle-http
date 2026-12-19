@@ -17,9 +17,9 @@ This slice covers:
 - `Method`, `Uri`, `HeaderMap`, `StatusCode`, and `Version`
 - `Request` and `Response` with buffered bodies
 - `parse_request` and `parse_request_head`
-- `read_request` with `Limits` (8 KiB headers and 1 MiB body by default)
+- `read_request` with `Limits` (`Limits::new` defaults to 8 KiB headers and 1 MiB body; `Limits::with_caps` sets both)
 - `write_request` and `write_response`
-- `Error`, with an HTTP status for each failure
+- `Error`, with an HTTP status for each failure, including `408` when a socket read times out
 
 HTTP/1.1 only. Keep-alive and Content-Length are in this slice.
 
