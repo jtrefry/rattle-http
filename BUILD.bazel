@@ -1,0 +1,21 @@
+# Copyright 2026 James Trefry
+# SPDX-License-Identifier: MIT
+
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "http",
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "http_test",
+    size = "small",
+    crate = ":http",
+)
+
+rattle_library(
+    name = "http_unproved",
+    proved = False,
+    deps = ["@rattle//library/std"],
+)

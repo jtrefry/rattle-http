@@ -1,0 +1,74 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! HTTP/1.1 types, request parse, and response write.
+//!
+//! Names follow the Rust `http` and `hyper` crates. This slice covers the
+//! Tiny API goals: method, path and query, headers, status, buffered bodies,
+//! keep-alive, and Content-Length.
+
+#![dialect(Rust)]
+
+mod error;
+mod header;
+mod limits;
+mod method;
+mod parse;
+mod read;
+mod request;
+mod response;
+mod status;
+mod uri;
+mod write;
+
+pub use error::Error;
+pub use header::HeaderMap;
+pub use limits::Limits;
+pub use method::Method;
+pub use parse::{parse_request, parse_request_head};
+pub use read::read_request;
+pub use request::Request;
+pub use response::Response;
+pub use status::StatusCode;
+pub use uri::Uri;
+pub use write::{write_request, write_response};
+
+/// HTTP version on a request or response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Version {
+    /// HTTP/1.0
+    Http10,
+    /// HTTP/1.1
+    Http11,
+}
+
+impl Version {
+    /// Parse `HTTP/1.0` or `HTTP/1.1`.
+    pub fn parse(text: &str) -> Result<Version, Error> {
+        match text {
+            "HTTP/1.0" => Ok(Version::Http10),
+            "HTTP/1.1" => Ok(Version::Http11),
+            _ => Err(Error::malformed("unsupported HTTP version")),
+        }
+    }
+
+    /// Wire form of this version.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Version::Http10 => "HTTP/1.0",
+            Version::Http11 => "HTTP/1.1",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_parses_http10_and_http11() {
+        assert_eq!(Version::parse("HTTP/1.1").unwrap(), Version::Http11);
+        assert_eq!(Version::parse("HTTP/1.0").unwrap(), Version::Http10);
+        assert!(Version::parse("HTTP/2").is_err());
+    }
+}

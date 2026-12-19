@@ -1,0 +1,64 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! HTTP status codes.
+
+use crate::Error;
+
+/// HTTP status code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatusCode(u16);
+
+impl StatusCode {
+    /// 200 OK
+    pub const OK: StatusCode = StatusCode(200);
+    /// 400 Bad Request
+    pub const BAD_REQUEST: StatusCode = StatusCode(400);
+    /// 404 Not Found
+    pub const NOT_FOUND: StatusCode = StatusCode(404);
+    /// 405 Method Not Allowed
+    pub const METHOD_NOT_ALLOWED: StatusCode = StatusCode(405);
+    /// 413 Payload Too Large
+    pub const PAYLOAD_TOO_LARGE: StatusCode = StatusCode(413);
+    /// 500 Internal Server Error
+    pub const INTERNAL_SERVER_ERROR: StatusCode = StatusCode(500);
+
+    /// Build a status from a code in 100..=599.
+    pub fn from_u16(code: u16) -> Result<StatusCode, Error> {
+        if (100..=599).contains(&code) {
+            Ok(StatusCode(code))
+        } else {
+            Err(Error::malformed("status code out of range"))
+        }
+    }
+
+    /// Numeric code.
+    pub fn as_u16(self) -> u16 {
+        self.0
+    }
+
+    /// Reason phrase for common codes.
+    pub fn reason(self) -> &'static str {
+        match self.0 {
+            200 => "OK",
+            400 => "Bad Request",
+            404 => "Not Found",
+            405 => "Method Not Allowed",
+            413 => "Payload Too Large",
+            500 => "Internal Server Error",
+            _ => "OK",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_standard_range() {
+        assert_eq!(StatusCode::from_u16(200).unwrap(), StatusCode::OK);
+        assert!(StatusCode::from_u16(99).is_err());
+        assert!(StatusCode::from_u16(600).is_err());
+    }
+}

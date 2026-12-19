@@ -1,0 +1,104 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! HTTP request.
+
+use crate::header::HeaderMap;
+use crate::method::Method;
+use crate::uri::Uri;
+use crate::Version;
+
+/// Parsed HTTP request with a buffered body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    method: Method,
+    uri: Uri,
+    version: Version,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Request {
+    /// Build a request from its parts.
+    pub fn new(
+        method: Method,
+        uri: Uri,
+        version: Version,
+        headers: HeaderMap,
+        body: Vec<u8>,
+    ) -> Request {
+        Request {
+            method,
+            uri,
+            version,
+            headers,
+            body,
+        }
+    }
+
+    /// Request method.
+    pub fn method(&self) -> &Method {
+        &self.method
+    }
+
+    /// Request URI.
+    pub fn uri(&self) -> &Uri {
+        &self.uri
+    }
+
+    /// HTTP version.
+    pub fn version(&self) -> Version {
+        self.version
+    }
+
+    /// Request headers.
+    pub fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+
+    /// Buffered body.
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+
+    /// True when the connection may carry another request.
+    pub fn keep_alive(&self) -> bool {
+        match self.headers.get("connection") {
+            Some(value) if value.eq_ignore_ascii_case("close") => false,
+            Some(value) if value.eq_ignore_ascii_case("keep-alive") => true,
+            _ => self.version == Version::Http11,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::HeaderMap;
+
+    #[test]
+    fn http11_defaults_to_keep_alive() {
+        let request = Request::new(
+            Method::Get,
+            Uri::parse("/health").unwrap(),
+            Version::Http11,
+            HeaderMap::new(),
+            Vec::new(),
+        );
+        assert!(request.keep_alive());
+    }
+
+    #[test]
+    fn connection_close_turns_keep_alive_off() {
+        let mut headers = HeaderMap::new();
+        headers.append("Connection", "close").unwrap();
+        let request = Request::new(
+            Method::Get,
+            Uri::parse("/health").unwrap(),
+            Version::Http11,
+            headers,
+            Vec::new(),
+        );
+        assert!(!request.keep_alive());
+    }
+}

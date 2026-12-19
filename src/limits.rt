@@ -1,0 +1,41 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Fixed caps for header and body reads.
+
+/// Bound on request header and body size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// Maximum bytes in the request line and headers, including the blank line.
+    pub max_header_bytes: usize,
+    /// Maximum body bytes.
+    pub max_body_bytes: usize,
+}
+
+impl Limits {
+    /// Caps for the first Tiny API slice.
+    pub fn new() -> Limits {
+        Limits {
+            max_header_bytes: 8 * 1024,
+            max_body_bytes: 1024 * 1024,
+        }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_caps_are_fixed() {
+        let limits = Limits::new();
+        assert_eq!(limits.max_header_bytes, 8192);
+        assert_eq!(limits.max_body_bytes, 1024 * 1024);
+    }
+}

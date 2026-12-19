@@ -1,0 +1,82 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Bounded reads of an HTTP/1.1 request from a stream.
+
+use std::io::{BufRead, Read};
+
+use crate::error::Error;
+use crate::limits::Limits;
+use crate::parse::parse_request_head;
+use crate::request::Request;
+
+/// Read one request from `reader`, honoring `limits`.
+pub fn read_request<R: BufRead>(reader: &mut R, limits: &Limits) -> Result<Request, Error> {
+    let head = read_head(reader, limits.max_header_bytes)?;
+    let parsed = parse_request_head(&head)?;
+    if parsed.content_length > limits.max_body_bytes {
+        return Err(Error::BodyTooLarge);
+    }
+    let mut body = vec![0; parsed.content_length];
+    if parsed.content_length > 0 {
+        reader.read_exact(&mut body)?;
+    }
+    let request = parsed.request;
+    Ok(Request::new(
+        request.method().clone(),
+        request.uri().clone(),
+        request.version(),
+        request.headers().clone(),
+        body,
+    ))
+}
+
+fn read_head<R: BufRead>(reader: &mut R, max: usize) -> Result<Vec<u8>, Error> {
+    let mut head = Vec::new();
+    loop {
+        let mut byte = [0u8; 1];
+        let n = reader.read(&mut byte)?;
+        if n == 0 {
+            return Err(Error::UnexpectedEof);
+        }
+        head.push(byte[0]);
+        if head.len() > max {
+            return Err(Error::HeaderTooLarge);
+        }
+        if head.ends_with(b"\r\n\r\n") {
+            return Ok(head);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+
+    #[test]
+    fn reads_request_from_cursor() {
+        let bytes = b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        let mut cursor = Cursor::new(bytes.as_slice());
+        let request = read_request(&mut cursor, &Limits::new()).unwrap();
+        assert_eq!(request.uri().path(), "/health");
+    }
+
+    #[test]
+    fn reads_request_from_tcp() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+        });
+        let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut reader = std::io::BufReader::new(stream);
+        let request = read_request(&mut reader, &Limits::new()).unwrap();
+        assert_eq!(request.uri().path(), "/health");
+    }
+}

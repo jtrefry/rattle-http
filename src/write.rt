@@ -1,0 +1,92 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Write HTTP/1.1 requests and responses.
+
+use std::io::Write;
+
+use crate::request::Request;
+use crate::response::Response;
+
+/// Write `response` to `writer`, adding Content-Length when it is missing.
+pub fn write_response<W: Write>(writer: &mut W, response: &Response) -> std::io::Result<()> {
+    write!(
+        writer,
+        "{} {} {}\r\n",
+        response.version().as_str(),
+        response.status().as_u16(),
+        response.status().reason()
+    )?;
+    write_headers(writer, response.headers(), response.body().len())?;
+    writer.write_all(response.body())?;
+    writer.flush()
+}
+
+/// Write `request` to `writer`, adding Content-Length and Host when needed.
+pub fn write_request<W: Write>(writer: &mut W, request: &Request) -> std::io::Result<()> {
+    write!(
+        writer,
+        "{} {} {}\r\n",
+        request.method().as_str(),
+        request.uri().as_target(),
+        request.version().as_str()
+    )?;
+    write_headers(writer, request.headers(), request.body().len())?;
+    writer.write_all(request.body())?;
+    writer.flush()
+}
+
+fn write_headers<W: Write>(
+    writer: &mut W,
+    headers: &crate::HeaderMap,
+    body_len: usize,
+) -> std::io::Result<()> {
+    let mut saw_length = false;
+    for (name, value) in headers.iter() {
+        if name.eq_ignore_ascii_case("content-length") {
+            saw_length = true;
+        }
+        write!(writer, "{name}: {value}\r\n")?;
+    }
+    if !saw_length {
+        write!(writer, "Content-Length: {body_len}\r\n")?;
+    }
+    writer.write_all(b"\r\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{parse_request, HeaderMap, Limits, Method, Request, StatusCode, Uri, Version};
+
+    #[test]
+    fn writes_health_response() {
+        let mut response = Response::new(StatusCode::OK, b"ok");
+        response.set_header("Content-Type", "text/plain");
+        let mut out = Vec::new();
+        write_response(&mut out, &response).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(text.contains("Content-Type: text/plain\r\n"));
+        assert!(text.contains("Content-Length: 2\r\n"));
+        assert!(text.ends_with("\r\nok"));
+    }
+
+    #[test]
+    fn request_round_trip() {
+        let mut headers = HeaderMap::new();
+        headers.append("Host", "localhost").unwrap();
+        let request = Request::new(
+            Method::Get,
+            Uri::parse("/health").unwrap(),
+            Version::Http11,
+            headers,
+            Vec::new(),
+        );
+        let mut out = Vec::new();
+        write_request(&mut out, &request).unwrap();
+        let parsed = parse_request(&out, b"", &Limits::new()).unwrap();
+        assert_eq!(parsed.uri().path(), "/health");
+        assert_eq!(parsed.method(), &Method::Get);
+    }
+}

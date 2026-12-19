@@ -1,0 +1,72 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! HTTP response.
+
+use crate::header::HeaderMap;
+use crate::status::StatusCode;
+use crate::Version;
+
+/// HTTP response with a buffered body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    status: StatusCode,
+    version: Version,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Response {
+    /// Build a response with HTTP/1.1 and an empty header map.
+    pub fn new(status: StatusCode, body: impl AsRef<[u8]>) -> Response {
+        Response {
+            status,
+            version: Version::Http11,
+            headers: HeaderMap::new(),
+            body: body.as_ref().to_vec(),
+        }
+    }
+
+    /// Status code.
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    /// HTTP version.
+    pub fn version(&self) -> Version {
+        self.version
+    }
+
+    /// Response headers.
+    pub fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+
+    /// Mutable headers.
+    pub fn headers_mut(&mut self) -> &mut HeaderMap {
+        &mut self.headers
+    }
+
+    /// Buffered body.
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+
+    /// Set a header, replacing any prior value with the same name.
+    pub fn set_header(&mut self, name: &str, value: &str) {
+        let _ = self.headers.insert(name, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_response_keeps_status_and_body() {
+        let response = Response::new(StatusCode::OK, b"ok");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body(), b"ok");
+        assert_eq!(response.version(), Version::Http11);
+    }
+}

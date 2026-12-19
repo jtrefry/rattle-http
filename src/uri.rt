@@ -1,0 +1,73 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Request URI path and query.
+
+use crate::Error;
+
+/// Origin-form request target: path and optional query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Uri {
+    path: String,
+    query: Option<String>,
+}
+
+impl Uri {
+    /// Parse an origin-form target such as `/health` or `/items?id=1`.
+    pub fn parse(target: &str) -> Result<Uri, Error> {
+        if !target.starts_with('/') {
+            return Err(Error::malformed("request target must start with /"));
+        }
+        if target.bytes().any(|byte| byte <= 0x20 || byte == 0x7f) {
+            return Err(Error::malformed("request target has whitespace or CTL"));
+        }
+        let (path, query) = match target.split_once('?') {
+            Some((path, query)) => (path, Some(query.to_string())),
+            None => (target, None),
+        };
+        if path.is_empty() {
+            return Err(Error::malformed("request path is empty"));
+        }
+        Ok(Uri {
+            path: path.to_string(),
+            query,
+        })
+    }
+
+    /// Path, always starting with `/`.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Query string without `?`, if present.
+    pub fn query(&self) -> Option<&str> {
+        self.query.as_deref()
+    }
+
+    /// Path and query as they appeared on the request line.
+    pub fn as_target(&self) -> String {
+        match &self.query {
+            Some(query) => format!("{}?{query}", self.path),
+            None => self.path.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_path_and_query() {
+        let uri = Uri::parse("/items?id=1").unwrap();
+        assert_eq!(uri.path(), "/items");
+        assert_eq!(uri.query(), Some("id=1"));
+        assert_eq!(uri.as_target(), "/items?id=1");
+    }
+
+    #[test]
+    fn rejects_targets_without_slash() {
+        assert!(Uri::parse("health").is_err());
+        assert!(Uri::parse("").is_err());
+    }
+}

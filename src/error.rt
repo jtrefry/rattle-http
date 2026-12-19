@@ -1,0 +1,73 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Errors from HTTP parse, bounds, and IO.
+
+use std::fmt;
+use std::io;
+
+/// Failure while reading, parsing, or writing HTTP.
+#[derive(Debug)]
+pub enum Error {
+    /// Socket or stream failure.
+    Io(io::Error),
+    /// The bytes are not a valid HTTP/1.1 message.
+    Malformed(&'static str),
+    /// Headers exceeded the configured cap.
+    HeaderTooLarge,
+    /// The body exceeded the configured cap.
+    BodyTooLarge,
+    /// The peer closed before a full message arrived.
+    UnexpectedEof,
+}
+
+impl Error {
+    /// Build a malformed-message error.
+    pub fn malformed(why: &'static str) -> Error {
+        Error::Malformed(why)
+    }
+
+    /// HTTP status that matches this error.
+    pub fn status_code(&self) -> u16 {
+        match self {
+            Error::HeaderTooLarge | Error::BodyTooLarge => 413,
+            Error::UnexpectedEof | Error::Malformed(_) => 400,
+            Error::Io(_) => 500,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io(error) => write!(f, "{error}"),
+            Error::Malformed(why) => write!(f, "malformed HTTP: {why}"),
+            Error::HeaderTooLarge => write!(f, "HTTP headers are too large"),
+            Error::BodyTooLarge => write!(f, "HTTP body is too large"),
+            Error::UnexpectedEof => write!(f, "connection closed during HTTP message"),
+        }
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Error {
+        if error.kind() == io::ErrorKind::UnexpectedEof {
+            Error::UnexpectedEof
+        } else {
+            Error::Io(error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_codes_match_the_error() {
+        assert_eq!(Error::malformed("bad").status_code(), 400);
+        assert_eq!(Error::HeaderTooLarge.status_code(), 413);
+        assert_eq!(Error::BodyTooLarge.status_code(), 413);
+        assert_eq!(Error::UnexpectedEof.status_code(), 400);
+    }
+}
