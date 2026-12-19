@@ -21,7 +21,7 @@ This slice covers:
 - `write_request` and `write_response`
 - `Error`, with an HTTP status for each failure, including `408` when a socket read times out
 
-HTTP/1.1 only. Keep-alive and Content-Length are in this slice.
+HTTP/1.1 only. Keep-alive and Content-Length are in this slice. `Request::set_header` and `Response::set_header` replace a header by name.
 
 ## Clone
 
