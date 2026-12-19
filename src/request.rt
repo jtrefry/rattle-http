@@ -56,6 +56,16 @@ impl Request {
         &self.headers
     }
 
+    /// Mutable request headers.
+    pub fn headers_mut(&mut self) -> &mut HeaderMap {
+        &mut self.headers
+    }
+
+    /// Set a header, replacing any prior value with the same name.
+    pub fn set_header(&mut self, name: &str, value: &str) {
+        let _ = self.headers.insert(name, value);
+    }
+
     /// Buffered body.
     pub fn body(&self) -> &[u8] {
         &self.body
@@ -100,5 +110,20 @@ mod tests {
             Vec::new(),
         );
         assert!(!request.keep_alive());
+    }
+
+    #[test]
+    fn set_header_replaces_a_value() {
+        let mut request = Request::new(
+            Method::Get,
+            Uri::parse("/health").unwrap(),
+            Version::Http11,
+            HeaderMap::new(),
+            Vec::new(),
+        );
+        request.set_header("X-Request-Id", "abc");
+        assert_eq!(request.headers().get("x-request-id"), Some("abc"));
+        request.set_header("X-Request-Id", "def");
+        assert_eq!(request.headers().get("x-request-id"), Some("def"));
     }
 }
