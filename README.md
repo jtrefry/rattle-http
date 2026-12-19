@@ -2,9 +2,26 @@
 
 HTTP/1.1 types, request parse, response write, and bounded reads for [Rattle](https://github.com/anthropics/rattle).
 
-This library is part of [Rattle Tiny API](https://github.com/jtrefry/rattle-tiny-api). That app is the guide for goals, architecture, and coding patterns.
+This library is part of [Rattle Tiny API](https://github.com/jtrefry/rattle-tiny-api). Goals, architecture, and coding patterns live in that repository:
 
-The public names follow the Rust [`http`](https://docs.rs/http) and [`hyper`](https://docs.rs/hyper) crates. This first slice covers method, URI path and query, headers, status, request, response, buffered body, HTTP/1.1 parse and write, keep-alive, and Content-Length.
+- [Architecture](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/architecture/README.md)
+- [Coding patterns](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/architecture/patterns.md)
+- [Library plan](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/plans/libraries.md)
+
+The public names follow the Rust [`http`](https://docs.rs/http) and [`hyper`](https://docs.rs/hyper) crates.
+
+## Public API
+
+This slice covers:
+
+- `Method`, `Uri`, `HeaderMap`, `StatusCode`, and `Version`
+- `Request` and `Response` with buffered bodies
+- `parse_request` and `parse_request_head`
+- `read_request` with `Limits` (8 KiB headers and 1 MiB body by default)
+- `write_request` and `write_response`
+- `Error`, with an HTTP status for each failure
+
+HTTP/1.1 only. Keep-alive and Content-Length are in this slice.
 
 ## Clone
 
