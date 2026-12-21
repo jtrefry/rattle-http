@@ -23,7 +23,7 @@ pub struct RequestHead {
 }
 
 /// Parsed status line and headers, plus the declared body length.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct ResponseHead {
     /// Status, version, and headers. The body is empty.
     pub response: Response,

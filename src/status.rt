@@ -32,6 +32,10 @@ impl StatusCode {
     pub const CONFLICT: StatusCode = StatusCode(409);
     /// 413 Payload Too Large
     pub const PAYLOAD_TOO_LARGE: StatusCode = StatusCode(413);
+    /// 415 Unsupported Media Type
+    pub const UNSUPPORTED_MEDIA_TYPE: StatusCode = StatusCode(415);
+    /// 422 Unprocessable Content
+    pub const UNPROCESSABLE_ENTITY: StatusCode = StatusCode(422);
     /// 500 Internal Server Error
     pub const INTERNAL_SERVER_ERROR: StatusCode = StatusCode(500);
     /// 502 Bad Gateway
@@ -74,6 +78,7 @@ impl StatusCode {
             408 => "Request Timeout",
             409 => "Conflict",
             413 => "Payload Too Large",
+            415 => "Unsupported Media Type",
             422 => "Unprocessable Content",
             429 => "Too Many Requests",
             500 => "Internal Server Error",

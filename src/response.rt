@@ -3,17 +3,23 @@
 
 //! HTTP response.
 
+use std::fmt;
+
+use crate::body::BodyStream;
 use crate::header::HeaderMap;
 use crate::status::StatusCode;
 use crate::Version;
 
-/// HTTP response with a buffered body.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// HTTP response with a buffered body, or a streamed one.
+///
+/// A streamed body is read once, when the response is written, so a response
+/// is not `Clone`.
 pub struct Response {
     status: StatusCode,
     version: Version,
     headers: HeaderMap,
     body: Vec<u8>,
+    stream: Option<Box<dyn BodyStream>>,
 }
 
 impl Response {
@@ -25,12 +31,42 @@ impl Response {
             version: Version::Http11,
             headers: HeaderMap::new(),
             body: body.into(),
+            stream: None,
         }
+    }
+
+    /// Build a response whose body comes from `stream`, chunk by chunk, as it
+    /// is written. Use it to send a page shell before slow sections are
+    /// ready, or a body too large to hold in memory.
+    pub fn streaming(status: StatusCode, stream: impl BodyStream + 'static) -> Response {
+        Response {
+            status,
+            version: Version::Http11,
+            headers: HeaderMap::new(),
+            body: Vec::new(),
+            stream: Some(Box::new(stream)),
+        }
+    }
+
+    /// Whether the body is streamed. A streamed response has an empty
+    /// [`Response::body`].
+    pub fn is_streaming(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    /// Take the body stream out, leaving an empty buffered body.
+    pub fn take_stream(&mut self) -> Option<Box<dyn BodyStream>> {
+        self.stream.take()
     }
 
     /// Status code.
     pub fn status(&self) -> StatusCode {
         self.status
+    }
+
+    /// Mutable status code.
+    pub fn status_mut(&mut self) -> &mut StatusCode {
+        &mut self.status
     }
 
     /// HTTP version.
@@ -48,7 +84,7 @@ impl Response {
         &mut self.headers
     }
 
-    /// Buffered body.
+    /// Buffered body. Empty for a streamed response.
     pub fn body(&self) -> &[u8] {
         &self.body
     }
@@ -65,6 +101,18 @@ impl Response {
     }
 }
 
+impl fmt::Debug for Response {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Response")
+            .field("status", &self.status)
+            .field("version", &self.version)
+            .field("headers", &self.headers)
+            .field("body", &self.body)
+            .field("streaming", &self.stream.is_some())
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,5 +123,25 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.body(), b"ok");
         assert_eq!(response.version(), Version::Http11);
+        assert!(!response.is_streaming());
+    }
+
+    #[test]
+    fn status_mut_changes_the_status() {
+        let mut response = Response::new(StatusCode::OK, b"ok");
+        *response.status_mut() = StatusCode::CREATED;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+
+    #[test]
+    fn streaming_response_hands_over_its_stream_once() {
+        let mut chunks = vec![b"a".to_vec()].into_iter();
+        let mut response = Response::streaming(StatusCode::OK, move || chunks.next().map(Ok));
+        assert!(response.is_streaming());
+        assert!(response.body().is_empty());
+        assert!(format!("{response:?}").contains("streaming: true"));
+        let mut stream = response.take_stream().unwrap();
+        assert_eq!(stream.next_chunk().unwrap().unwrap(), b"a");
+        assert!(response.take_stream().is_none());
     }
 }

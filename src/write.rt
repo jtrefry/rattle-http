@@ -3,41 +3,109 @@
 
 //! Write HTTP/1.1 requests and responses.
 
-use std::io::Write;
+use std::io::{self, Write};
 
+use crate::body::Framing;
 use crate::request::Request;
 use crate::response::Response;
 
+/// How the header block states the body's length.
+enum Length {
+    /// `Content-Length`, unless the headers already carry one.
+    Fixed(usize),
+    /// `Transfer-Encoding: chunked`. Caller length headers are dropped.
+    Chunked,
+    /// No length. The body ends when the connection closes. Caller length
+    /// headers are dropped.
+    UntilClose,
+}
+
 /// Write `response` to `writer`, adding Content-Length when it is missing.
-pub fn write_response<W: Write>(writer: &mut W, response: &Response) -> std::io::Result<()> {
-    write!(
-        writer,
-        "{} {} {}\r\n",
-        response.version().as_str(),
-        response.status().as_u16(),
-        response.status().reason()
-    )?;
-    write_headers(writer, response.headers(), response.body().len())?;
+/// A streamed response is written with chunked framing; see
+/// [`write_streaming_response`].
+pub fn write_response<W: Write>(writer: &mut W, response: &Response) -> io::Result<()> {
+    if response.is_streaming() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a streamed response needs write_streaming_response",
+        ));
+    }
+    write_status_line(writer, response)?;
+    write_headers(writer, response.headers(), Length::Fixed(response.body().len()))?;
     writer.write_all(response.body())?;
     writer.flush()
 }
 
-/// Write the status line and headers of `response`, with the Content-Length
-/// of its body, but not the body. Used to answer `HEAD`.
-pub fn write_response_head<W: Write>(writer: &mut W, response: &Response) -> std::io::Result<()> {
+/// Write the status line and headers of `response`, but not the body. Used to
+/// answer `HEAD`. A buffered body gives its Content-Length. A streamed body
+/// gives `Transfer-Encoding: chunked`, as the matching GET would.
+pub fn write_response_head<W: Write>(writer: &mut W, response: &Response) -> io::Result<()> {
+    write_status_line(writer, response)?;
+    let length = if response.is_streaming() {
+        Length::Chunked
+    } else {
+        Length::Fixed(response.body().len())
+    };
+    write_headers(writer, response.headers(), length)?;
+    writer.flush()
+}
+
+/// Write `response`, pulling a streamed body chunk by chunk and flushing after
+/// each one, so the peer sees each chunk as soon as it is ready. A buffered
+/// response is written as [`write_response`] would.
+///
+/// With [`Framing::Chunked`], each chunk is framed and a final empty chunk
+/// ends the body. With [`Framing::UntilClose`], chunks are written raw and the
+/// caller must close the connection afterwards. If the stream fails, the
+/// error is returned without ending the body, so the peer sees a truncated
+/// response rather than a complete one; close the connection.
+pub fn write_streaming_response<W: Write>(
+    writer: &mut W,
+    mut response: Response,
+    framing: Framing,
+) -> io::Result<()> {
+    let Some(mut stream) = response.take_stream() else {
+        return write_response(writer, &response);
+    };
+    write_status_line(writer, &response)?;
+    let length = match framing {
+        Framing::Chunked => Length::Chunked,
+        Framing::UntilClose => Length::UntilClose,
+    };
+    write_headers(writer, response.headers(), length)?;
+    writer.flush()?;
+    while let Some(chunk) = stream.next_chunk() {
+        let chunk = chunk?;
+        if chunk.is_empty() {
+            continue;
+        }
+        if framing == Framing::Chunked {
+            write!(writer, "{:x}\r\n", chunk.len())?;
+            writer.write_all(&chunk)?;
+            writer.write_all(b"\r\n")?;
+        } else {
+            writer.write_all(&chunk)?;
+        }
+        writer.flush()?;
+    }
+    if framing == Framing::Chunked {
+        writer.write_all(b"0\r\n\r\n")?;
+    }
+    writer.flush()
+}
+
+fn write_status_line<W: Write>(writer: &mut W, response: &Response) -> io::Result<()> {
     write!(
         writer,
         "{} {} {}\r\n",
         response.version().as_str(),
         response.status().as_u16(),
         response.status().reason()
-    )?;
-    write_headers(writer, response.headers(), response.body().len())?;
-    writer.flush()
+    )
 }
 
 /// Write `request` to `writer`, adding Content-Length and Host when needed.
-pub fn write_request<W: Write>(writer: &mut W, request: &Request) -> std::io::Result<()> {
+pub fn write_request<W: Write>(writer: &mut W, request: &Request) -> io::Result<()> {
     write!(
         writer,
         "{} {} {}\r\n",
@@ -45,25 +113,28 @@ pub fn write_request<W: Write>(writer: &mut W, request: &Request) -> std::io::Re
         request.uri().as_target(),
         request.version().as_str()
     )?;
-    write_headers(writer, request.headers(), request.body().len())?;
+    write_headers(writer, request.headers(), Length::Fixed(request.body().len()))?;
     writer.write_all(request.body())?;
     writer.flush()
 }
 
-fn write_headers<W: Write>(
-    writer: &mut W,
-    headers: &crate::HeaderMap,
-    body_len: usize,
-) -> std::io::Result<()> {
+fn write_headers<W: Write>(writer: &mut W, headers: &crate::HeaderMap, length: Length) -> io::Result<()> {
     let mut saw_length = false;
     for (name, value) in headers.iter() {
-        if name.eq_ignore_ascii_case("content-length") {
+        let is_length = name.eq_ignore_ascii_case("content-length")
+            || name.eq_ignore_ascii_case("transfer-encoding");
+        if is_length {
             saw_length = true;
+            if !matches!(length, Length::Fixed(_)) {
+                continue;
+            }
         }
         write!(writer, "{name}: {value}\r\n")?;
     }
-    if !saw_length {
-        write!(writer, "Content-Length: {body_len}\r\n")?;
+    match length {
+        Length::Fixed(body_len) if !saw_length => write!(writer, "Content-Length: {body_len}\r\n")?,
+        Length::Chunked => writer.write_all(b"Transfer-Encoding: chunked\r\n")?,
+        Length::Fixed(_) | Length::UntilClose => {}
     }
     writer.write_all(b"\r\n")
 }
@@ -71,7 +142,7 @@ fn write_headers<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parse_request, HeaderMap, Limits, Method, Request, StatusCode, Uri, Version};
+    use crate::{parse_request, Framing, HeaderMap, Limits, Method, Request, StatusCode, Uri, Version};
 
     #[test]
     fn writes_health_response() {
@@ -94,6 +165,87 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("Content-Length: 2\r\n"));
         assert!(text.ends_with("\r\n\r\n"));
+    }
+
+    fn three_chunks() -> Response {
+        let mut chunks = vec![b"hello".to_vec(), Vec::new(), b" world!".to_vec()].into_iter();
+        let mut response = Response::streaming(StatusCode::OK, move || chunks.next().map(Ok));
+        response.set_header("Content-Type", "text/html; charset=utf-8");
+        response.set_header("Content-Length", "99");
+        response
+    }
+
+    #[test]
+    fn streams_chunked_and_ends_the_body() {
+        let mut out = Vec::new();
+        write_streaming_response(&mut out, three_chunks(), Framing::Chunked).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(text.contains("Content-Type: text/html; charset=utf-8\r\n"));
+        assert!(text.contains("Transfer-Encoding: chunked\r\n"));
+        assert!(!text.contains("Content-Length"));
+        assert!(text.ends_with("\r\n\r\n5\r\nhello\r\n7\r\n world!\r\n0\r\n\r\n"));
+    }
+
+    #[test]
+    fn streams_raw_until_close() {
+        let mut out = Vec::new();
+        write_streaming_response(&mut out, three_chunks(), Framing::UntilClose).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("Content-Length"));
+        assert!(!text.contains("Transfer-Encoding"));
+        assert!(text.ends_with("\r\n\r\nhello world!"));
+    }
+
+    #[test]
+    fn a_failed_stream_leaves_the_body_unfinished() {
+        let mut calls = 0;
+        let stream = move || {
+            calls += 1;
+            if calls == 1 {
+                Some(Ok(b"part".to_vec()))
+            } else {
+                Some(Err(io::Error::new(io::ErrorKind::Other, "render failed")))
+            }
+        };
+        let mut out = Vec::new();
+        let result = write_streaming_response(
+            &mut out,
+            Response::streaming(StatusCode::OK, stream),
+            Framing::Chunked,
+        );
+        assert!(result.is_err());
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.ends_with("4\r\npart\r\n"));
+    }
+
+    #[test]
+    fn buffered_responses_still_write_normally() {
+        let mut out = Vec::new();
+        let response = Response::new(StatusCode::OK, b"ok");
+        write_streaming_response(&mut out, response, Framing::Chunked).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Content-Length: 2\r\n"));
+        assert!(text.ends_with("\r\nok"));
+        let mut out = Vec::new();
+        assert!(write_response(&mut out, &three_chunks()).is_err());
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn head_of_a_stream_says_chunked() {
+        let mut out = Vec::new();
+        write_response_head(&mut out, &three_chunks()).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Transfer-Encoding: chunked\r\n"));
+        assert!(!text.contains("Content-Length"));
+        assert!(text.ends_with("\r\n\r\n"));
+    }
+
+    #[test]
+    fn new_status_codes_have_reasons() {
+        assert_eq!(StatusCode::UNSUPPORTED_MEDIA_TYPE.reason(), "Unsupported Media Type");
+        assert_eq!(StatusCode::UNPROCESSABLE_ENTITY.as_u16(), 422);
     }
 
     #[test]
