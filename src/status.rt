@@ -12,20 +12,34 @@ pub struct StatusCode(u16);
 impl StatusCode {
     /// 200 OK
     pub const OK: StatusCode = StatusCode(200);
+    /// 201 Created
+    pub const CREATED: StatusCode = StatusCode(201);
+    /// 204 No Content
+    pub const NO_CONTENT: StatusCode = StatusCode(204);
     /// 400 Bad Request
     pub const BAD_REQUEST: StatusCode = StatusCode(400);
     /// 401 Unauthorized
     pub const UNAUTHORIZED: StatusCode = StatusCode(401);
+    /// 403 Forbidden
+    pub const FORBIDDEN: StatusCode = StatusCode(403);
     /// 404 Not Found
     pub const NOT_FOUND: StatusCode = StatusCode(404);
     /// 405 Method Not Allowed
     pub const METHOD_NOT_ALLOWED: StatusCode = StatusCode(405);
     /// 408 Request Timeout
     pub const REQUEST_TIMEOUT: StatusCode = StatusCode(408);
+    /// 409 Conflict
+    pub const CONFLICT: StatusCode = StatusCode(409);
     /// 413 Payload Too Large
     pub const PAYLOAD_TOO_LARGE: StatusCode = StatusCode(413);
     /// 500 Internal Server Error
     pub const INTERNAL_SERVER_ERROR: StatusCode = StatusCode(500);
+    /// 502 Bad Gateway
+    pub const BAD_GATEWAY: StatusCode = StatusCode(502);
+    /// 503 Service Unavailable
+    pub const SERVICE_UNAVAILABLE: StatusCode = StatusCode(503);
+    /// 504 Gateway Timeout
+    pub const GATEWAY_TIMEOUT: StatusCode = StatusCode(504);
 
     /// Build a status from a code in 100..=599.
     pub fn from_u16(code: u16) -> Result<StatusCode, Error> {
@@ -41,18 +55,32 @@ impl StatusCode {
         self.0
     }
 
-    /// Reason phrase for common codes.
+    /// Reason phrase for common codes. Other codes get an empty phrase,
+    /// which HTTP/1.1 allows.
     pub fn reason(self) -> &'static str {
         match self.0 {
             200 => "OK",
+            201 => "Created",
+            202 => "Accepted",
+            204 => "No Content",
+            301 => "Moved Permanently",
+            302 => "Found",
+            304 => "Not Modified",
             400 => "Bad Request",
             401 => "Unauthorized",
+            403 => "Forbidden",
             404 => "Not Found",
             405 => "Method Not Allowed",
             408 => "Request Timeout",
+            409 => "Conflict",
             413 => "Payload Too Large",
+            422 => "Unprocessable Content",
+            429 => "Too Many Requests",
             500 => "Internal Server Error",
-            _ => "OK",
+            502 => "Bad Gateway",
+            503 => "Service Unavailable",
+            504 => "Gateway Timeout",
+            _ => "",
         }
     }
 }
@@ -70,5 +98,11 @@ mod tests {
         assert_eq!(StatusCode::UNAUTHORIZED.reason(), "Unauthorized");
         assert!(StatusCode::from_u16(99).is_err());
         assert!(StatusCode::from_u16(600).is_err());
+    }
+
+    #[test]
+    fn unknown_codes_get_an_empty_reason() {
+        assert_eq!(StatusCode::from_u16(409).unwrap().reason(), "Conflict");
+        assert_eq!(StatusCode::from_u16(299).unwrap().reason(), "");
     }
 }

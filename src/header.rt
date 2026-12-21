@@ -79,7 +79,8 @@ fn check_value(value: &str) -> Result<(), Error> {
     }
 }
 
-fn is_token_byte(byte: u8) -> bool {
+/// True for an RFC 9110 token byte.
+pub(crate) fn is_token_byte(byte: u8) -> bool {
     matches!(
         byte,
         b'A'..=b'Z'

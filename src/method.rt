@@ -3,6 +3,7 @@
 
 //! HTTP request methods.
 
+use crate::header::is_token_byte;
 use crate::Error;
 
 /// HTTP method.
@@ -53,30 +54,6 @@ impl Method {
             Method::Other(name) => name.as_str(),
         }
     }
-}
-
-fn is_token_byte(byte: u8) -> bool {
-    matches!(
-        byte,
-        b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'!'
-            | b'#'
-            | b'$'
-            | b'%'
-            | b'&'
-            | b'\''
-            | b'*'
-            | b'+'
-            | b'-'
-            | b'.'
-            | b'^'
-            | b'_'
-            | b'`'
-            | b'|'
-            | b'~'
-    )
 }
 
 #[cfg(test)]

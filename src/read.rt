@@ -22,14 +22,7 @@ pub fn read_request<R: BufRead>(reader: &mut R, limits: &Limits) -> Result<Reque
     if parsed.content_length > 0 {
         reader.read_exact(&mut body)?;
     }
-    let request = parsed.request;
-    Ok(Request::new(
-        request.method().clone(),
-        request.uri().clone(),
-        request.version(),
-        request.headers().clone(),
-        body,
-    ))
+    Ok(parsed.request.with_body(body))
 }
 
 /// Read one response from `reader`, honoring `limits`.
@@ -49,11 +42,7 @@ pub fn read_response<R: BufRead>(reader: &mut R, limits: &Limits) -> Result<Resp
         }
         None => read_until_eof(reader, limits.max_body_bytes)?,
     };
-    let mut response = Response::new(parsed.response.status(), body);
-    for (name, value) in parsed.response.headers().iter() {
-        response.set_header(name, value);
-    }
-    Ok(response)
+    Ok(parsed.response.with_body(body))
 }
 
 fn read_until_eof<R: Read>(reader: &mut R, max: usize) -> Result<Vec<u8>, Error> {
@@ -71,19 +60,30 @@ fn read_until_eof<R: Read>(reader: &mut R, max: usize) -> Result<Vec<u8>, Error>
     }
 }
 
+/// Read through the blank line that ends the head. Scans the buffered bytes
+/// in place and consumes only the head, so body bytes stay in the reader.
 fn read_head<R: BufRead>(reader: &mut R, max: usize) -> Result<Vec<u8>, Error> {
     let mut head = Vec::new();
     loop {
-        let mut byte = [0u8; 1];
-        let n = reader.read(&mut byte)?;
-        if n == 0 {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
             return Err(Error::UnexpectedEof);
         }
-        head.push(byte[0]);
-        if head.len() > max {
-            return Err(Error::HeaderTooLarge);
+        let mut used = 0;
+        let mut done = false;
+        for byte in available {
+            head.push(*byte);
+            used += 1;
+            if head.len() > max {
+                return Err(Error::HeaderTooLarge);
+            }
+            if head.ends_with(b"\r\n\r\n") {
+                done = true;
+                break;
+            }
         }
-        if head.ends_with(b"\r\n\r\n") {
+        reader.consume(used);
+        if done {
             return Ok(head);
         }
     }
@@ -144,6 +144,16 @@ mod tests {
         let mut reader = std::io::BufReader::new(stream);
         let error = read_request(&mut reader, &Limits::new()).unwrap_err();
         assert_eq!(error.status_code(), 408);
+    }
+
+    #[test]
+    fn leaves_the_next_request_in_the_reader() {
+        let bytes = b"POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nokGET /b HTTP/1.1\r\nHost: a\r\n\r\n";
+        let mut cursor = Cursor::new(bytes.as_slice());
+        let first = read_request(&mut cursor, &Limits::new()).unwrap();
+        assert_eq!(first.body(), b"ok");
+        let second = read_request(&mut cursor, &Limits::new()).unwrap();
+        assert_eq!(second.uri().path(), "/b");
     }
 
     #[test]
