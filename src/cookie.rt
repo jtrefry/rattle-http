@@ -1,0 +1,186 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Cookies (RFC 6265).
+
+/// The cookies of a `Cookie` request header, as (name, value) pairs in order.
+/// Pairs without `=` or with an empty name are skipped. Values are not
+/// decoded.
+pub fn parse_cookies(header: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for part in header.split(';') {
+        let Some((name, value)) = part.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let value = value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|inner| inner.strip_suffix('"'))
+            .unwrap_or(value);
+        out.push((name.to_string(), value.to_string()));
+    }
+    out
+}
+
+/// `SameSite` attribute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SameSite {
+    /// Sent only on same-site requests.
+    Strict,
+    /// Also sent on top-level navigations from other sites. The default.
+    Lax,
+    /// Sent on every request. Needs `Secure`.
+    None,
+}
+
+/// A `Set-Cookie` header value.
+///
+/// Defaults are the safe ones: `Path=/`, `HttpOnly`, `Secure`, and
+/// `SameSite=Lax`. Turn one off by name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetCookie {
+    name: String,
+    value: String,
+    path: String,
+    max_age: Option<u64>,
+    http_only: bool,
+    secure: bool,
+    same_site: SameSite,
+}
+
+impl SetCookie {
+    /// A cookie named `name` with `value`. Bytes that RFC 6265 does not
+    /// allow in a name or value are dropped, so neither can add attributes.
+    pub fn new(name: &str, value: &str) -> SetCookie {
+        SetCookie {
+            name: name.chars().filter(|c| is_token(*c)).collect(),
+            value: value.chars().filter(|c| is_value(*c)).collect(),
+            path: "/".to_string(),
+            max_age: None,
+            http_only: true,
+            secure: true,
+            same_site: SameSite::Lax,
+        }
+    }
+
+    /// A cookie that tells the browser to delete `name` now.
+    pub fn removal(name: &str) -> SetCookie {
+        SetCookie::new(name, "").max_age(0)
+    }
+
+    /// Scope the cookie to `path`.
+    pub fn path(mut self, path: &str) -> SetCookie {
+        self.path = path.chars().filter(|c| is_value(*c) && *c != ';').collect();
+        self
+    }
+
+    /// Lifetime in seconds. Without one, the cookie lasts for the browser
+    /// session.
+    pub fn max_age(mut self, seconds: u64) -> SetCookie {
+        self.max_age = Some(seconds);
+        self
+    }
+
+    /// Let page scripts read the cookie. Off by default.
+    pub fn readable_by_scripts(mut self) -> SetCookie {
+        self.http_only = false;
+        self
+    }
+
+    /// Allow plain `http`, for local development only. Off by default.
+    pub fn insecure(mut self) -> SetCookie {
+        self.secure = false;
+        self
+    }
+
+    /// Set `SameSite`. `SameSite::None` keeps `Secure`.
+    pub fn same_site(mut self, same_site: SameSite) -> SetCookie {
+        self.same_site = same_site;
+        if same_site == SameSite::None {
+            self.secure = true;
+        }
+        self
+    }
+
+    /// The header value.
+    pub fn to_header_value(&self) -> String {
+        let mut out = format!("{}={}; Path={}", self.name, self.value, self.path);
+        if let Some(seconds) = self.max_age {
+            out.push_str(&format!("; Max-Age={seconds}"));
+        }
+        if self.http_only {
+            out.push_str("; HttpOnly");
+        }
+        if self.secure {
+            out.push_str("; Secure");
+        }
+        out.push_str(match self.same_site {
+            SameSite::Strict => "; SameSite=Strict",
+            SameSite::Lax => "; SameSite=Lax",
+            SameSite::None => "; SameSite=None",
+        });
+        out
+    }
+}
+
+fn is_token(c: char) -> bool {
+    c.is_ascii_graphic() && !"()<>@,;:\\\"/[]?={}".contains(c)
+}
+
+/// RFC 6265 cookie-octet: printable ASCII except space, `"`, `,`, `;`, `\`.
+fn is_value(c: char) -> bool {
+    c.is_ascii_graphic() && !matches!(c, '"' | ',' | ';' | '\\')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_a_cookie_header() {
+        let cookies = parse_cookies("sid=abc123; theme=\"dark\"; bad; =x;  spaced = v ");
+        assert_eq!(
+            cookies,
+            vec![
+                ("sid".to_string(), "abc123".to_string()),
+                ("theme".to_string(), "dark".to_string()),
+                ("spaced".to_string(), "v".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn set_cookie_defaults_are_safe() {
+        assert_eq!(
+            SetCookie::new("sid", "abc").to_header_value(),
+            "sid=abc; Path=/; HttpOnly; Secure; SameSite=Lax"
+        );
+        assert_eq!(
+            SetCookie::removal("sid").to_header_value(),
+            "sid=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+        );
+    }
+
+    #[test]
+    fn options_turn_defaults_off_by_name() {
+        let cookie = SetCookie::new("pref", "1")
+            .path("/app")
+            .max_age(60)
+            .readable_by_scripts()
+            .insecure()
+            .same_site(SameSite::Strict);
+        assert_eq!(cookie.to_header_value(), "pref=1; Path=/app; Max-Age=60; SameSite=Strict");
+        let cross = SetCookie::new("x", "1").insecure().same_site(SameSite::None);
+        assert!(cross.to_header_value().contains("; Secure; SameSite=None"));
+    }
+
+    #[test]
+    fn values_cannot_add_attributes() {
+        let cookie = SetCookie::new("sid; Domain=evil", "v; Max-Age=999\r\nX: y");
+        assert_eq!(cookie.to_header_value(), "sidDomainevil=vMax-Age=999X:y; Path=/; HttpOnly; Secure; SameSite=Lax");
+    }
+}

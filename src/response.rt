@@ -95,6 +95,12 @@ impl Response {
         self
     }
 
+    /// Add a `Set-Cookie` header. Each call adds one, so a response can set
+    /// several cookies.
+    pub fn add_cookie(&mut self, cookie: &crate::cookie::SetCookie) {
+        let _ = self.headers.append("Set-Cookie", cookie.to_header_value());
+    }
+
     /// Set a header, replacing any prior value with the same name.
     pub fn set_header(&mut self, name: &str, value: &str) {
         let _ = self.headers.insert(name, value);
@@ -124,6 +130,16 @@ mod tests {
         assert_eq!(response.body(), b"ok");
         assert_eq!(response.version(), Version::Http11);
         assert!(!response.is_streaming());
+    }
+
+    #[test]
+    fn responses_can_set_several_cookies() {
+        let mut response = Response::new(StatusCode::OK, b"ok");
+        response.add_cookie(&crate::SetCookie::new("a", "1"));
+        response.add_cookie(&crate::SetCookie::new("b", "2"));
+        let set: Vec<&str> = response.headers().iter().filter(|(name, _)| *name == "Set-Cookie").map(|(_, value)| value).collect();
+        assert_eq!(set.len(), 2);
+        assert!(set[1].starts_with("b=2;"));
     }
 
     #[test]
