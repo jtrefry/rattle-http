@@ -36,7 +36,7 @@ pub use response::Response;
 pub use status::StatusCode;
 pub use uri::Uri;
 pub use url::Url;
-pub use write::{write_request, write_response};
+pub use write::{write_request, write_response, write_response_head};
 
 /// HTTP version on a request or response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

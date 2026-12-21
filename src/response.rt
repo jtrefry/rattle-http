@@ -17,13 +17,14 @@ pub struct Response {
 }
 
 impl Response {
-    /// Build a response with HTTP/1.1 and an empty header map.
-    pub fn new(status: StatusCode, body: impl AsRef<[u8]>) -> Response {
+    /// Build a response with HTTP/1.1 and an empty header map. An owned
+    /// `Vec<u8>` or `String` body moves in without a copy.
+    pub fn new(status: StatusCode, body: impl Into<Vec<u8>>) -> Response {
         Response {
             status,
             version: Version::Http11,
             headers: HeaderMap::new(),
-            body: body.as_ref().to_vec(),
+            body: body.into(),
         }
     }
 
@@ -50,6 +51,12 @@ impl Response {
     /// Buffered body.
     pub fn body(&self) -> &[u8] {
         &self.body
+    }
+
+    /// Same response with `body` moved in.
+    pub(crate) fn with_body(mut self, body: Vec<u8>) -> Response {
+        self.body = body;
+        self
     }
 
     /// Set a header, replacing any prior value with the same name.

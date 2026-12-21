@@ -71,6 +71,12 @@ impl Request {
         &self.body
     }
 
+    /// Same request with `body` moved in.
+    pub(crate) fn with_body(mut self, body: Vec<u8>) -> Request {
+        self.body = body;
+        self
+    }
+
     /// True when the connection may carry another request.
     pub fn keep_alive(&self) -> bool {
         match self.headers.get("connection") {

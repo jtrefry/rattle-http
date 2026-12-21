@@ -42,23 +42,11 @@ pub fn parse_request_head(head: &[u8]) -> Result<RequestHead, Error> {
         .next()
         .ok_or_else(|| Error::malformed("missing request line"))?;
     let (method, uri, version) = parse_request_line(request_line)?;
-    let mut headers = HeaderMap::new();
-    for line in lines {
-        if line.is_empty() {
-            return Err(Error::malformed("empty header line"));
-        }
-        let (name, value) = line
-            .split_once(':')
-            .ok_or_else(|| Error::malformed("header missing colon"))?;
-        headers.append(name.trim(), value.trim())?;
-    }
+    let headers = parse_headers(lines)?;
     if version == Version::Http11 && headers.get("host").is_none() {
         return Err(Error::malformed("HTTP/1.1 request needs Host"));
     }
-    if headers.get("transfer-encoding").is_some() {
-        return Err(Error::malformed("transfer-encoding is unsupported"));
-    }
-    let content_length = content_length(&headers)?;
+    let content_length = content_length(&headers)?.unwrap_or(0);
     Ok(RequestHead {
         request: Request::new(method, uri, version, headers, Vec::new()),
         content_length,
@@ -77,14 +65,7 @@ pub fn parse_request(head: &[u8], body: &[u8], limits: &Limits) -> Result<Reques
     if parsed.content_length != body.len() {
         return Err(Error::malformed("body length does not match Content-Length"));
     }
-    let request = parsed.request;
-    Ok(Request::new(
-        request.method().clone(),
-        request.uri().clone(),
-        request.version(),
-        request.headers().clone(),
-        body.to_vec(),
-    ))
+    Ok(parsed.request.with_body(body.to_vec()))
 }
 
 /// Parse a response head: status line, headers, and the blank line.
@@ -97,33 +78,11 @@ pub fn parse_response_head(head: &[u8]) -> Result<ResponseHead, Error> {
     let status_line = lines
         .next()
         .ok_or_else(|| Error::malformed("missing status line"))?;
-    let (version, status) = parse_status_line(status_line)?;
-    let mut headers = HeaderMap::new();
-    for line in lines {
-        if line.is_empty() {
-            return Err(Error::malformed("empty header line"));
-        }
-        let (name, value) = line
-            .split_once(':')
-            .ok_or_else(|| Error::malformed("header missing colon"))?;
-        headers.append(name.trim(), value.trim())?;
-    }
-    if headers.get("transfer-encoding").is_some() {
-        return Err(Error::malformed("transfer-encoding is unsupported"));
-    }
-    let content_length = match headers.get("content-length") {
-        None => None,
-        Some(value) => Some(
-            value
-                .parse::<usize>()
-                .map_err(|_| Error::malformed("invalid Content-Length"))?,
-        ),
-    };
+    let (_version, status) = parse_status_line(status_line)?;
+    let headers = parse_headers(lines)?;
+    let content_length = content_length(&headers)?;
     let mut response = Response::new(status, b"");
-    for (name, value) in headers.iter() {
-        response.set_header(name, value);
-    }
-    let _ = version;
+    *response.headers_mut() = headers;
     Ok(ResponseHead {
         response,
         content_length,
@@ -144,11 +103,26 @@ pub fn parse_response(head: &[u8], body: &[u8], limits: &Limits) -> Result<Respo
             return Err(Error::malformed("body length does not match Content-Length"));
         }
     }
-    let mut response = Response::new(parsed.response.status(), body);
-    for (name, value) in parsed.response.headers().iter() {
-        response.set_header(name, value);
+    Ok(parsed.response.with_body(body.to_vec()))
+}
+
+/// Parse header lines. Names are not trimmed, so whitespace before the colon
+/// or a folded line fails the token check. Transfer-Encoding is rejected.
+fn parse_headers<'a>(lines: impl Iterator<Item = &'a str>) -> Result<HeaderMap, Error> {
+    let mut headers = HeaderMap::new();
+    for line in lines {
+        if line.is_empty() {
+            return Err(Error::malformed("empty header line"));
+        }
+        let (name, value) = line
+            .split_once(':')
+            .ok_or_else(|| Error::malformed("header missing colon"))?;
+        headers.append(name, value.trim_matches(|c: char| c == ' ' || c == '\t'))?;
     }
-    Ok(response)
+    if headers.get("transfer-encoding").is_some() {
+        return Err(Error::malformed("transfer-encoding is unsupported"));
+    }
+    Ok(headers)
 }
 
 fn parse_status_line(line: &str) -> Result<(Version, StatusCode), Error> {
@@ -182,11 +156,29 @@ fn parse_request_line(line: &str) -> Result<(Method, Uri, Version), Error> {
     Ok((Method::parse(method)?, Uri::parse(target)?, Version::parse(version)?))
 }
 
-fn content_length(headers: &HeaderMap) -> Result<usize, Error> {
-    match headers.get("content-length") {
-        None => Ok(0),
+/// Content-Length, if present. Only ASCII digits are accepted, and repeated
+/// headers must agree, so a peer cannot frame one body two ways.
+fn content_length(headers: &HeaderMap) -> Result<Option<usize>, Error> {
+    let mut found: Option<&str> = None;
+    for (name, value) in headers.iter() {
+        if !name.eq_ignore_ascii_case("content-length") {
+            continue;
+        }
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Error::malformed("invalid Content-Length"));
+        }
+        if let Some(prior) = found {
+            if prior != value {
+                return Err(Error::malformed("conflicting Content-Length"));
+            }
+        }
+        found = Some(value);
+    }
+    match found {
+        None => Ok(None),
         Some(value) => value
             .parse::<usize>()
+            .map(Some)
             .map_err(|_| Error::malformed("invalid Content-Length")),
     }
 }
@@ -231,6 +223,17 @@ mod tests {
             parse_request(GET_HEALTH, b"", &limits),
             Err(Error::HeaderTooLarge)
         ));
+    }
+
+    #[test]
+    fn rejects_ambiguous_framing() {
+        let limits = Limits::new();
+        let signed = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +2\r\n\r\n";
+        assert!(parse_request(signed, b"ok", &limits).is_err());
+        let twice = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nContent-Length: 0\r\n\r\n";
+        assert!(parse_request(twice, b"ok", &limits).is_err());
+        let spaced = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length : 2\r\n\r\n";
+        assert!(parse_request(spaced, b"ok", &limits).is_err());
     }
 
     #[test]
