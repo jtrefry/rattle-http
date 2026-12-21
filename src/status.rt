@@ -16,6 +16,10 @@ impl StatusCode {
     pub const CREATED: StatusCode = StatusCode(201);
     /// 204 No Content
     pub const NO_CONTENT: StatusCode = StatusCode(204);
+    /// 303 See Other, for sending a browser on after a form post.
+    pub const SEE_OTHER: StatusCode = StatusCode(303);
+    /// 304 Not Modified
+    pub const NOT_MODIFIED: StatusCode = StatusCode(304);
     /// 400 Bad Request
     pub const BAD_REQUEST: StatusCode = StatusCode(400);
     /// 401 Unauthorized
@@ -69,6 +73,7 @@ impl StatusCode {
             204 => "No Content",
             301 => "Moved Permanently",
             302 => "Found",
+            303 => "See Other",
             304 => "Not Modified",
             400 => "Bad Request",
             401 => "Unauthorized",
@@ -101,6 +106,8 @@ mod tests {
         assert_eq!(StatusCode::REQUEST_TIMEOUT.reason(), "Request Timeout");
         assert_eq!(StatusCode::from_u16(401).unwrap(), StatusCode::UNAUTHORIZED);
         assert_eq!(StatusCode::UNAUTHORIZED.reason(), "Unauthorized");
+        assert_eq!(StatusCode::SEE_OTHER.reason(), "See Other");
+        assert_eq!(StatusCode::NOT_MODIFIED.as_u16(), 304);
         assert!(StatusCode::from_u16(99).is_err());
         assert!(StatusCode::from_u16(600).is_err());
     }
