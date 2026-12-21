@@ -22,8 +22,27 @@ This slice covers:
 - `Url` for absolute `http://` addresses
 - `Client::get`, `Client::post`, and `Client::send` for outbound HTTP calls
 - `Error`, with an HTTP status for each failure, including `408` when a socket read times out
+- `Response::streaming` with a `BodyStream`, and `write_streaming_response` with a `Framing`
 
 HTTP/1.1 only. Keep-alive and Content-Length are in this slice. `Request::set_header` and `Response::set_header` replace a header by name. The client speaks HTTP. `https://` URLs are rejected.
+
+### Streamed responses
+
+`Response::streaming(status, stream)` builds a response whose body is pulled from a `BodyStream` as it is written. A closure that returns `Option<io::Result<Vec<u8>>>` is a stream: `Some(Ok(chunk))` for each chunk, `None` at the end.
+
+```rust
+let mut parts = vec![shell, slow_section].into_iter();
+let response = Response::streaming(StatusCode::OK, move || parts.next().map(Ok));
+write_streaming_response(&mut socket, response, Framing::Chunked)?;
+```
+
+- `Framing::Chunked` sends `Transfer-Encoding: chunked` and flushes after each chunk, for HTTP/1.1 peers.
+- `Framing::UntilClose` sends raw bytes and needs the connection closed after, for HTTP/1.0 peers.
+- Caller `Content-Length` and `Transfer-Encoding` headers are dropped from a streamed response, so the framing cannot be contradicted.
+- If the stream returns an error, the body is left unfinished so the peer cannot mistake it for a whole response. Close the connection.
+- `write_response` refuses a streamed response. `write_response_head` states chunked framing for one, as the matching GET would.
+
+A stream is read once, so `Response` and `ResponseHead` are not `Clone` or `PartialEq`. Requests and responses that arrive with `Transfer-Encoding` are still refused, which keeps request smuggling out. The client cannot read a chunked response yet.
 
 ## Clone
 

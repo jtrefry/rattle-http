@@ -4,12 +4,13 @@
 //! HTTP/1.1 types, request parse, response write, and a small client.
 //!
 //! Names follow the Rust `http` and `hyper` crates. This slice covers the
-//! Tiny API goals: method, path and query, headers, status, buffered bodies,
-//! keep-alive, Content-Length, size limits, read timeouts, and outbound GET
-//! and POST over HTTP.
+//! Tiny API goals: method, path and query, headers, status, buffered and
+//! streamed bodies, keep-alive, Content-Length, chunked responses, size
+//! limits, read timeouts, and outbound GET and POST over HTTP.
 
 #![dialect(Rust)]
 
+mod body;
 mod client;
 mod error;
 mod header;
@@ -24,6 +25,7 @@ mod uri;
 mod url;
 mod write;
 
+pub use body::{BodyStream, Framing};
 pub use client::Client;
 pub use error::Error;
 pub use header::HeaderMap;
@@ -36,7 +38,7 @@ pub use response::Response;
 pub use status::StatusCode;
 pub use uri::Uri;
 pub use url::Url;
-pub use write::{write_request, write_response, write_response_head};
+pub use write::{write_request, write_response, write_response_head, write_streaming_response};
 
 /// HTTP version on a request or response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
