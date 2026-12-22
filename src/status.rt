@@ -10,6 +10,8 @@ use crate::Error;
 pub struct StatusCode(u16);
 
 impl StatusCode {
+    /// 101 Switching Protocols, to accept an upgrade such as a WebSocket.
+    pub const SWITCHING_PROTOCOLS: StatusCode = StatusCode(101);
     /// 200 OK
     pub const OK: StatusCode = StatusCode(200);
     /// 201 Created
@@ -40,6 +42,8 @@ impl StatusCode {
     pub const UNSUPPORTED_MEDIA_TYPE: StatusCode = StatusCode(415);
     /// 422 Unprocessable Content
     pub const UNPROCESSABLE_ENTITY: StatusCode = StatusCode(422);
+    /// 426 Upgrade Required
+    pub const UPGRADE_REQUIRED: StatusCode = StatusCode(426);
     /// 500 Internal Server Error
     pub const INTERNAL_SERVER_ERROR: StatusCode = StatusCode(500);
     /// 502 Bad Gateway
@@ -67,6 +71,7 @@ impl StatusCode {
     /// which HTTP/1.1 allows.
     pub fn reason(self) -> &'static str {
         match self.0 {
+            101 => "Switching Protocols",
             200 => "OK",
             201 => "Created",
             202 => "Accepted",
@@ -85,6 +90,7 @@ impl StatusCode {
             413 => "Payload Too Large",
             415 => "Unsupported Media Type",
             422 => "Unprocessable Content",
+            426 => "Upgrade Required",
             429 => "Too Many Requests",
             500 => "Internal Server Error",
             502 => "Bad Gateway",
@@ -108,6 +114,8 @@ mod tests {
         assert_eq!(StatusCode::UNAUTHORIZED.reason(), "Unauthorized");
         assert_eq!(StatusCode::SEE_OTHER.reason(), "See Other");
         assert_eq!(StatusCode::NOT_MODIFIED.as_u16(), 304);
+        assert_eq!(StatusCode::SWITCHING_PROTOCOLS.reason(), "Switching Protocols");
+        assert_eq!(StatusCode::UPGRADE_REQUIRED.reason(), "Upgrade Required");
         assert!(StatusCode::from_u16(99).is_err());
         assert!(StatusCode::from_u16(600).is_err());
     }

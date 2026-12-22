@@ -6,7 +6,8 @@
 //! Names follow the Rust `http` and `hyper` crates. This slice covers the
 //! Tiny API goals: method, path and query, headers, status, buffered and
 //! streamed bodies, cookies, keep-alive, Content-Length, chunked responses, size
-//! limits, read timeouts, and outbound GET and POST over HTTP.
+//! limits, read timeouts, outbound GET and POST over HTTP, connection
+//! upgrades, and WebSocket frames.
 
 #![dialect(Rust)]
 
@@ -22,9 +23,11 @@ mod read;
 mod request;
 mod response;
 mod status;
+mod upgrade;
 mod uri;
 mod url;
 mod write;
+pub mod ws;
 
 pub use body::{BodyStream, Framing};
 pub use client::Client;
@@ -38,6 +41,7 @@ pub use read::{read_request, read_response};
 pub use request::Request;
 pub use response::Response;
 pub use status::StatusCode;
+pub use upgrade::{OnUpgrade, Upgraded};
 pub use uri::Uri;
 pub use url::Url;
 pub use write::{write_request, write_response, write_response_head, write_streaming_response};
