@@ -1,0 +1,95 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Connections handed over after `101 Switching Protocols`.
+
+use std::io::{self, BufRead, Read, Write};
+
+/// The raw connection after an upgrade, such as to a WebSocket.
+///
+/// The reader keeps any bytes the peer sent after the request head, so no
+/// frame is lost. The server sets the read timeout before it hands the
+/// connection over.
+pub struct Upgraded {
+    reader: Box<dyn BufRead + Send>,
+    writer: Box<dyn Write + Send>,
+    closer: Box<dyn FnMut() + Send>,
+}
+
+impl Upgraded {
+    /// Wrap a buffered reader and a writer for the same connection.
+    /// `closer` shuts the connection down, so a blocked read wakes up.
+    pub fn new(
+        reader: impl BufRead + Send + 'static,
+        writer: impl Write + Send + 'static,
+        closer: impl FnMut() + Send + 'static,
+    ) -> Upgraded {
+        Upgraded {
+            reader: Box::new(reader),
+            writer: Box::new(writer),
+            closer: Box::new(closer),
+        }
+    }
+
+    /// Split into the reader, the writer, and the closer.
+    pub fn into_parts(
+        self,
+    ) -> (Box<dyn BufRead + Send>, Box<dyn Write + Send>, Box<dyn FnMut() + Send>) {
+        (self.reader, self.writer, self.closer)
+    }
+}
+
+impl Read for Upgraded {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.reader.read(buf)
+    }
+}
+
+impl Write for Upgraded {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.writer.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+/// What to run on the connection once the `101` head is written.
+pub trait OnUpgrade: Send {
+    /// Take over the connection. It closes when this returns.
+    fn run(self: Box<Self>, upgraded: Upgraded);
+}
+
+impl<F> OnUpgrade for F
+where
+    F: FnOnce(Upgraded) + Send,
+{
+    fn run(self: Box<Self>, upgraded: Upgraded) {
+        (*self)(upgraded)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn upgraded_reads_writes_and_closes() {
+        let closed = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&closed);
+        let mut upgraded = Upgraded::new(Cursor::new(b"hi".to_vec()), Vec::new(), move || {
+            flag.store(true, Ordering::SeqCst)
+        });
+        let mut text = String::new();
+        upgraded.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "hi");
+        upgraded.write_all(b"out").unwrap();
+        let (_reader, _writer, mut closer) = upgraded.into_parts();
+        closer();
+        assert!(closed.load(Ordering::SeqCst));
+    }
+}
