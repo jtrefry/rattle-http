@@ -25,7 +25,7 @@ This slice covers:
 - `ChunkWriter`, which sends a body in parts with a `Framing`
 - `Wire`, one end of a connection: a `TcpStream`, or memory in tests. It is one type and not a trait, since the standard `Read` and `Write` have methods that make no promise about panics, so code that uses them cannot be proved.
 - `Buffered`, the reader over a `Wire` that `read_request`, `read_response`, and `ws::read_frame` take
-- `Mutex`, `spawn`, `log`, `print`, `Moment`, `unix_time`, and `pause`: what a server needs in place of the standard lock, threads, output, and clock, which may panic
+- `Mutex`, `Watched`, `spawn`, `log`, `print`, `Moment`, `unix_time`, and `pause`: what a server needs in place of the standard lock, threads, output, and clock, which may panic
 - `ws::read_frame`, `ws::write_frame`, `ws::Frame`, `ws::OpCode`, `ws::websocket_accept`, and `ws::is_websocket_key` for RFC 6455 WebSockets
 
 HTTP/1.1 only. Keep-alive and Content-Length are in this slice. `Request::set_header` and `Response::set_header` replace a header by name. The client speaks HTTP. `https://` URLs are rejected.
