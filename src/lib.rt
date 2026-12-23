@@ -7,7 +7,12 @@
 //! Tiny API goals: method, path and query, headers, status, buffered and
 //! streamed bodies, cookies, keep-alive, Content-Length, chunked responses, size
 //! limits, read timeouts, outbound GET and POST over HTTP, and WebSocket
-//! frames. The whole library is proved not to panic.
+//! frames.
+//!
+//! The whole library is proved not to panic. It also has what a proved server
+//! needs in place of the standard library's own: a lock ([`Mutex`]), threads
+//! ([`spawn`]), a log ([`log`]), and a clock ([`Moment`], [`unix_time`],
+//! [`pause`]).
 
 #![dialect(Rust)]
 #![never_panics]
@@ -15,6 +20,7 @@
 mod body;
 mod buffered;
 mod client;
+mod clock;
 mod cookie;
 mod error;
 mod header;
@@ -25,14 +31,17 @@ mod read;
 mod request;
 mod response;
 mod status;
+mod sync;
 mod uri;
 mod url;
+mod wire;
 mod write;
 pub mod ws;
 
 pub use body::Framing;
 pub use buffered::Buffered;
 pub use client::Client;
+pub use clock::{pause, unix_time, Moment};
 pub use cookie::{parse_cookies, SameSite, SetCookie};
 pub use error::Error;
 pub use header::HeaderMap;
@@ -43,8 +52,10 @@ pub use read::{read_request, read_response};
 pub use request::Request;
 pub use response::Response;
 pub use status::StatusCode;
+pub use sync::{log, print, spawn, Mutex, MutexGuard};
 pub use uri::Uri;
 pub use url::Url;
+pub use wire::Wire;
 pub use write::{write_request, write_response, write_response_head, ChunkWriter};
 
 /// HTTP version on a request or response.

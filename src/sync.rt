@@ -1,0 +1,46 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Locks, threads, and the log, all proved not to panic.
+//!
+//! Use these in place of the standard `Mutex`, `thread::spawn`, `println!`
+//! and `eprintln!`, which make no such promise.
+
+#![dialect(Rattle)]
+
+use std::io::Write;
+use std::marker::Unconditional;
+
+pub use std::sync::{Mutex, MutexGuard};
+
+ghost { from Rattle.std.specs.Concurrency.Thread use InEitherMode };
+
+/// Run `work` on a thread of its own, which nobody waits for.
+///
+/// `work` must not panic either, and the caller's build checks that.
+#[partial]
+pub fn spawn<F: FnOnce() + Unconditional + Send + 'static>(work: F)
+    panics_only_if { InEitherMode this-call λ call. F-FnOnce.call_once-allows call work tt panic }
+{
+    std::thread::spawn_detached(work)
+}
+
+/// Write one line to the log, which is standard error.
+#[partial]
+#[never_panics]
+#[unconfined]
+pub fn log(line: &str) {
+    let mut text = String::from(line);
+    text.push('\n');
+    let _ = std::io::stderr().write_all(text.as_bytes());
+}
+
+/// Write `text` to standard output as it is.
+#[partial]
+#[never_panics]
+#[unconfined]
+pub fn print(text: &str) {
+    let mut out = std::io::stdout();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+}
