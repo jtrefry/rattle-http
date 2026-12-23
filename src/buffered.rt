@@ -1,38 +1,36 @@
 // Copyright 2026 James Trefry
 // SPDX-License-Identifier: MIT
 
-//! A buffered reader that is proved not to panic.
-//!
-//! The standard library's own has a method that makes no such promise, so
-//! nothing that takes one by its trait can be proved.
+//! A buffered reader.
 
-use std::io::{self, Read};
+use std::io;
+
+use crate::wire::Wire;
 
 const ROOM: usize = 8 * 1024;
 
-/// Reads from `R` through a buffer.
-#[derive(Debug)]
-pub struct Buffered<R> {
-    source: R,
+/// Reads from a [`Wire`] through a buffer.
+pub struct Buffered {
+    source: Wire,
     buffer: Vec<u8>,
     /// Where the unread bytes start.
     start: usize,
 }
 
-impl<R: Read> Buffered<R> {
+impl Buffered {
     /// Read `source` through a new buffer.
-    pub fn new(source: R) -> Buffered<R> {
+    pub fn new(source: Wire) -> Buffered {
         Buffered { source, buffer: Vec::new(), start: 0 }
     }
 
     /// What it reads from.
-    pub fn source(&self) -> &R {
+    pub fn source(&self) -> &Wire {
         &self.source
     }
 
     /// What it reads from, to change. Reading from it directly loses the
     /// bytes already in the buffer.
-    pub fn source_mut(&mut self) -> &mut R {
+    pub fn source_mut(&mut self) -> &mut Wire {
         &mut self.source
     }
 
@@ -81,12 +79,11 @@ impl<R: Read> Buffered<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
 
     #[test]
     fn reads_across_the_buffers_end() {
         let bytes: Vec<u8> = (0..20_000u32).map(|n| (n % 251) as u8).collect();
-        let mut reader = Buffered::new(Cursor::new(bytes.clone()));
+        let mut reader = Buffered::new(Wire::memory(bytes.clone()));
         assert_eq!(reader.fill().unwrap().len(), ROOM);
         reader.consume(5);
         let mut rest = vec![0; bytes.len() - 5];

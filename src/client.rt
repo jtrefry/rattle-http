@@ -15,6 +15,7 @@ use crate::request::Request;
 use crate::response::Response;
 use crate::uri::Uri;
 use crate::url::Url;
+use crate::wire::Wire;
 use crate::write::write_request;
 use crate::HeaderMap;
 use crate::Version;
@@ -79,9 +80,10 @@ impl Client {
         );
         request.set_header("Host", &url.host_header());
         request.set_header("Connection", "close");
-        let mut writer = stream.try_clone()?;
+        let wire = Wire::new(stream);
+        let mut writer = wire.writer()?;
         write_request(&mut writer, &request)?;
-        let mut reader = Buffered::new(stream);
+        let mut reader = Buffered::new(wire);
         read_response(&mut reader, &self.limits)
     }
 }
@@ -96,7 +98,6 @@ impl Default for Client {
 mod tests {
     use super::*;
     use crate::{write_response, StatusCode};
-    use std::io::Write;
     use std::net::TcpListener;
     use std::thread;
 
@@ -105,11 +106,11 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = Buffered::new(stream.try_clone().unwrap());
+            let (stream, _) = listener.accept().unwrap();
+            let mut wire = Wire::new(stream);
+            let mut reader = Buffered::new(wire.writer().unwrap());
             let _ = crate::read_request(&mut reader, &Limits::new()).unwrap();
-            write_response(&mut stream, &Response::new(StatusCode::OK, b"ok")).unwrap();
-            let _ = stream.flush();
+            write_response(&mut wire, &Response::new(StatusCode::OK, b"ok")).unwrap();
         });
         let client = Client::with_config(Limits::new(), Duration::from_secs(2));
         let response = client
@@ -124,11 +125,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = Buffered::new(stream.try_clone().unwrap());
+            let (stream, _) = listener.accept().unwrap();
+            let mut wire = Wire::new(stream);
+            let mut reader = Buffered::new(wire.writer().unwrap());
             let request = crate::read_request(&mut reader, &Limits::new()).unwrap();
             assert_eq!(request.body(), b"hi");
-            write_response(&mut stream, &Response::new(StatusCode::OK, request.body())).unwrap();
+            write_response(&mut wire, &Response::new(StatusCode::OK, request.body())).unwrap();
         });
         let client = Client::with_config(Limits::new(), Duration::from_secs(2));
         let response = client

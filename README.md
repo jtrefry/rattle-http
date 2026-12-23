@@ -23,17 +23,19 @@ This slice covers:
 - `Client::get`, `Client::post`, and `Client::send` for outbound HTTP calls
 - `Error`, with an HTTP status for each failure, including `408` when a socket read times out
 - `ChunkWriter`, which sends a body in parts with a `Framing`
-- `Buffered`, the reader that `read_request`, `read_response`, and `ws::read_frame` take. The standard `BufReader` has a method that makes no promise about panics, so code that reads through it cannot be proved.
+- `Wire`, one end of a connection: a `TcpStream`, or memory in tests. It is one type and not a trait, since the standard `Read` and `Write` have methods that make no promise about panics, so code that uses them cannot be proved.
+- `Buffered`, the reader over a `Wire` that `read_request`, `read_response`, and `ws::read_frame` take
+- `Mutex`, `spawn`, `log`, `print`, `Moment`, `unix_time`, and `pause`: what a server needs in place of the standard lock, threads, output, and clock, which may panic
 - `ws::read_frame`, `ws::write_frame`, `ws::Frame`, `ws::OpCode`, `ws::websocket_accept`, and `ws::is_websocket_key` for RFC 6455 WebSockets
 
 HTTP/1.1 only. Keep-alive and Content-Length are in this slice. `Request::set_header` and `Response::set_header` replace a header by name. The client speaks HTTP. `https://` URLs are rejected.
 
 ### Bodies sent in parts
 
-`ChunkWriter::start(writer, head, framing)` writes the status line and headers. Then `send` writes one part and flushes it, and `finish` ends the body.
+`ChunkWriter::start(writer, head, framing)` writes the status line and headers. Then `send` writes one part at once, and `finish` ends the body.
 
 ```rust
-let mut parts = ChunkWriter::start(&mut socket, &head, Framing::Chunked)?;
+let mut parts = ChunkWriter::start(wire, &head, Framing::Chunked)?;
 parts.send(shell.as_bytes())?;
 parts.send(slow_section().as_bytes())?;
 parts.finish()?;

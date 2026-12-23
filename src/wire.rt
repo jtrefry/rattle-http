@@ -1,0 +1,118 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! The two ways bytes come and go: a network connection, or memory in tests.
+
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::clock::Moment;
+use crate::sync::Mutex;
+
+/// One end of a connection.
+///
+/// It is one type, and not a trait, since the standard `Read` and `Write`
+/// have methods that make no promise about panics.
+pub struct Wire {
+    end: End,
+}
+
+enum End {
+    /// A network connection, with the moment by which reads must be done.
+    Net(TcpStream, Option<Moment>),
+    /// Bytes to read, and where to put what is written.
+    Memory(Vec<u8>, Arc<Mutex<Vec<u8>>>),
+}
+
+impl Wire {
+    /// A network connection. What is written goes out at once, since every
+    /// write here is a whole message.
+    pub fn new(stream: TcpStream) -> Wire {
+        let _ = stream.set_nodelay(true);
+        Wire { end: End::Net(stream, None) }
+    }
+
+    /// Reads `input` and then ends, and keeps what is written, for tests.
+    pub fn memory(input: impl Into<Vec<u8>>) -> Wire {
+        Wire { end: End::Memory(input.into(), Arc::new(Mutex::new(Vec::new()))) }
+    }
+
+    /// What has been written to memory, by this or by any [`Wire::writer`] of
+    /// it.
+    pub fn written(&self) -> Vec<u8> {
+        match &self.end {
+            End::Net(..) => Vec::new(),
+            End::Memory(_, written) => written.lock().clone(),
+        }
+    }
+
+    /// Another handle on the same connection, for writing.
+    pub fn writer(&self) -> io::Result<Wire> {
+        Ok(Wire {
+            end: match &self.end {
+                End::Net(stream, _) => End::Net(stream.try_clone()?, None),
+                End::Memory(_, written) => End::Memory(Vec::new(), Arc::clone(written)),
+            },
+        })
+    }
+
+    /// Fail reads after `wait` from now, however slowly bytes trickle in.
+    pub fn finish_within(&mut self, wait: Duration) {
+        if let End::Net(_, ends) = &mut self.end {
+            *ends = Some(Moment::now().after(wait));
+        }
+    }
+
+    /// Fail a read that waits longer than `wait`.
+    pub fn idle_at_most(&mut self, wait: Duration) -> io::Result<()> {
+        if let End::Net(stream, ends) = &mut self.end {
+            *ends = None;
+            stream.set_read_timeout(Some(wait))?;
+        }
+        Ok(())
+    }
+
+    /// Close both ways at once, so a blocked read wakes up.
+    pub fn close(&self) {
+        if let End::Net(stream, _) = &self.end {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    /// Read some bytes into `out`, and say how many. Zero means the end.
+    pub fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        match &mut self.end {
+            End::Net(stream, None) => stream.read(out),
+            End::Net(stream, Some(ends)) => {
+                let left = ends.since(Moment::now());
+                if left.is_zero() {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                stream.set_read_timeout(Some(left))?;
+                stream.read(out)
+            }
+            End::Memory(bytes, _) => {
+                let mut count = 0usize;
+                for (slot, byte) in out.iter_mut().zip(bytes.iter()) {
+                    *slot = *byte;
+                    count = count.saturating_add(1);
+                }
+                *bytes = bytes.get(count..).unwrap_or(&[]).to_vec();
+                Ok(count)
+            }
+        }
+    }
+
+    /// Send all of `bytes` now.
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        match &mut self.end {
+            End::Net(stream, _) => stream.write_all(bytes),
+            End::Memory(_, written) => {
+                written.lock().extend_from_slice(bytes);
+                Ok(())
+            }
+        }
+    }
+}

@@ -3,13 +3,16 @@
 
 //! Write HTTP/1.1 requests and responses.
 
-use std::io::{self, Write};
+use std::io;
 
 use crate::body::Framing;
 use crate::request::Request;
 use crate::response::Response;
+use crate::wire::Wire;
+use crate::HeaderMap;
 
 /// How the header block states the body's length.
+#[derive(Clone, Copy)]
 enum Length {
     /// `Content-Length`, unless the headers already carry one.
     Fixed(usize),
@@ -22,12 +25,35 @@ enum Length {
     None,
 }
 
+/// A body up to this long goes out in the same write as the headers.
+const SMALL_BODY: usize = 16 * 1024;
+
 /// Write `response` to `writer`, adding Content-Length when it is missing.
-pub fn write_response<W: Write>(writer: &mut W, response: &Response) -> io::Result<()> {
-    write_status_line(writer, response)?;
-    write_headers(writer, response.headers(), response_length(response))?;
-    writer.write_all(response.body())?;
-    writer.flush()
+pub fn write_response(writer: &mut Wire, response: &Response) -> io::Result<()> {
+    send(writer, response_head(response, response_length(response)), response.body())
+}
+
+/// Write the status line and headers of `response`, but not the body. Used to
+/// answer `HEAD`.
+pub fn write_response_head(writer: &mut Wire, response: &Response) -> io::Result<()> {
+    writer.write(&response_head(response, response_length(response)))
+}
+
+/// Write `request` to `writer`, adding Content-Length when it is missing.
+pub fn write_request(writer: &mut Wire, request: &Request) -> io::Result<()> {
+    let target = request.uri().as_target();
+    let line = [request.method().as_str(), target.as_str(), request.version().as_str()];
+    send(writer, head(&line, request.headers(), Length::Fixed(request.body().len())), request.body())
+}
+
+/// Send the headers and the body with as few writes as is cheap.
+fn send(writer: &mut Wire, mut head: Vec<u8>, body: &[u8]) -> io::Result<()> {
+    if body.len() <= SMALL_BODY {
+        head.extend_from_slice(body);
+        return writer.write(&head);
+    }
+    writer.write(&head)?;
+    writer.write(body)
 }
 
 /// A `1xx` response has no body and must not say `Content-Length`.
@@ -39,12 +65,39 @@ fn response_length(response: &Response) -> Length {
     }
 }
 
-/// Write the status line and headers of `response`, but not the body. Used to
-/// answer `HEAD`.
-pub fn write_response_head<W: Write>(writer: &mut W, response: &Response) -> io::Result<()> {
-    write_status_line(writer, response)?;
-    write_headers(writer, response.headers(), response_length(response))?;
-    writer.flush()
+fn response_head(response: &Response, length: Length) -> Vec<u8> {
+    let status = response.status().as_u16().to_string();
+    head(&[response.version().as_str(), &status, response.status().reason()], response.headers(), length)
+}
+
+/// The first line, made of `words`, then the headers and a blank line.
+fn head(words: &[&str], headers: &HeaderMap, length: Length) -> Vec<u8> {
+    let mut out = words.join(" ");
+    out.push_str("\r\n");
+    let mut saw_length = false;
+    for (name, value) in headers.iter() {
+        let is_length = name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("transfer-encoding");
+        if is_length {
+            saw_length = true;
+            if !matches!(length, Length::Fixed(_)) {
+                continue;
+            }
+        }
+        for part in [name, ": ", value, "\r\n"] {
+            out.push_str(part);
+        }
+    }
+    match length {
+        Length::Fixed(bytes) if !saw_length => {
+            out.push_str("Content-Length: ");
+            out.push_str(&bytes.to_string());
+            out.push_str("\r\n");
+        }
+        Length::Chunked => out.push_str("Transfer-Encoding: chunked\r\n"),
+        Length::Fixed(_) | Length::UntilClose | Length::None => {}
+    }
+    out.push_str("\r\n");
+    out.into_bytes()
 }
 
 /// Writes a body in parts, so the peer sees each one as soon as it is ready.
@@ -52,25 +105,23 @@ pub fn write_response_head<W: Write>(writer: &mut W, response: &Response) -> io:
 /// The caller must call [`ChunkWriter::finish`] at the end. If a part fails,
 /// drop the writer and close the connection instead: the peer then sees a
 /// body cut short, and not one that looks whole.
-pub struct ChunkWriter<W> {
-    writer: W,
+pub struct ChunkWriter {
+    writer: Wire,
     framing: Framing,
 }
 
-impl<W: Write> ChunkWriter<W> {
-    /// Write the status line and headers of `head`, whose own body and length
-    /// headers are left out, and get ready for the first part.
+impl ChunkWriter {
+    /// Write the status line and headers of `response`, whose own body and
+    /// length headers are left out, and get ready for the first part.
     ///
     /// With [`Framing::UntilClose`], the caller must close the connection
     /// after the last part.
-    pub fn start(mut writer: W, head: &Response, framing: Framing) -> io::Result<ChunkWriter<W>> {
-        write_status_line(&mut writer, head)?;
+    pub fn start(mut writer: Wire, response: &Response, framing: Framing) -> io::Result<ChunkWriter> {
         let length = match framing {
             Framing::Chunked => Length::Chunked,
             Framing::UntilClose => Length::UntilClose,
         };
-        write_headers(&mut writer, head.headers(), length)?;
-        writer.flush()?;
+        writer.write(&response_head(response, length))?;
         Ok(ChunkWriter { writer, framing })
     }
 
@@ -81,67 +132,22 @@ impl<W: Write> ChunkWriter<W> {
         }
         match self.framing {
             Framing::Chunked => {
-                write!(self.writer, "{:x}\r\n", part.len())?;
-                self.writer.write_all(part)?;
-                self.writer.write_all(b"\r\n")?;
+                let mut chunk = format!("{:x}\r\n", part.len()).into_bytes();
+                chunk.extend_from_slice(part);
+                chunk.extend_from_slice(b"\r\n");
+                self.writer.write(&chunk)
             }
-            Framing::UntilClose => self.writer.write_all(part)?,
+            Framing::UntilClose => self.writer.write(part),
         }
-        self.writer.flush()
     }
 
     /// End the body.
     pub fn finish(mut self) -> io::Result<()> {
-        if self.framing == Framing::Chunked {
-            self.writer.write_all(b"0\r\n\r\n")?;
+        match self.framing {
+            Framing::Chunked => self.writer.write(b"0\r\n\r\n"),
+            Framing::UntilClose => Ok(()),
         }
-        self.writer.flush()
     }
-}
-
-fn write_status_line<W: Write>(writer: &mut W, response: &Response) -> io::Result<()> {
-    write!(
-        writer,
-        "{} {} {}\r\n",
-        response.version().as_str(),
-        response.status().as_u16(),
-        response.status().reason()
-    )
-}
-
-/// Write `request` to `writer`, adding Content-Length and Host when needed.
-pub fn write_request<W: Write>(writer: &mut W, request: &Request) -> io::Result<()> {
-    write!(
-        writer,
-        "{} {} {}\r\n",
-        request.method().as_str(),
-        request.uri().as_target(),
-        request.version().as_str()
-    )?;
-    write_headers(writer, request.headers(), Length::Fixed(request.body().len()))?;
-    writer.write_all(request.body())?;
-    writer.flush()
-}
-
-fn write_headers<W: Write>(writer: &mut W, headers: &crate::HeaderMap, length: Length) -> io::Result<()> {
-    let mut saw_length = false;
-    for (name, value) in headers.iter() {
-        let is_length = name.eq_ignore_ascii_case("content-length")
-            || name.eq_ignore_ascii_case("transfer-encoding");
-        if is_length {
-            saw_length = true;
-            if !matches!(length, Length::Fixed(_)) {
-                continue;
-            }
-        }
-        write!(writer, "{name}: {value}\r\n")?;
-    }
-    match length {
-        Length::Fixed(body_len) if !saw_length => write!(writer, "Content-Length: {body_len}\r\n")?,
-        Length::Chunked => writer.write_all(b"Transfer-Encoding: chunked\r\n")?,
-        Length::Fixed(_) | Length::UntilClose | Length::None => {}
-    }
-    writer.write_all(b"\r\n")
 }
 
 #[cfg(test)]
@@ -154,9 +160,9 @@ mod tests {
         let mut response = Response::new(StatusCode::SWITCHING_PROTOCOLS, Vec::new());
         response.set_header("Upgrade", "websocket");
         response.set_header("Content-Length", "0");
-        let mut out = Vec::new();
+        let mut out = Wire::memory("");
         write_response(&mut out, &response).unwrap();
-        let text = String::from_utf8(out).unwrap();
+        let text = String::from_utf8(out.written()).unwrap();
         assert!(text.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
         assert!(text.contains("Upgrade: websocket\r\n"));
         assert!(!text.contains("Content-Length"));
@@ -167,9 +173,9 @@ mod tests {
     fn writes_health_response() {
         let mut response = Response::new(StatusCode::OK, b"ok");
         response.set_header("Content-Type", "text/plain");
-        let mut out = Vec::new();
+        let mut out = Wire::memory("");
         write_response(&mut out, &response).unwrap();
-        let text = String::from_utf8(out).unwrap();
+        let text = String::from_utf8(out.written()).unwrap();
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(text.contains("Content-Type: text/plain\r\n"));
         assert!(text.contains("Content-Length: 2\r\n"));
@@ -179,9 +185,9 @@ mod tests {
     #[test]
     fn head_writes_length_without_body() {
         let response = Response::new(StatusCode::OK, b"ok");
-        let mut out = Vec::new();
+        let mut out = Wire::memory("");
         write_response_head(&mut out, &response).unwrap();
-        let text = String::from_utf8(out).unwrap();
+        let text = String::from_utf8(out.written()).unwrap();
         assert!(text.contains("Content-Length: 2\r\n"));
         assert!(text.ends_with("\r\n\r\n"));
     }
@@ -190,13 +196,13 @@ mod tests {
         let mut head = Response::new(StatusCode::OK, Vec::new());
         head.set_header("Content-Type", "text/html; charset=utf-8");
         head.set_header("Content-Length", "99");
-        let mut out = Vec::new();
-        let mut parts = ChunkWriter::start(&mut out, &head, framing).unwrap();
+        let mut out = Wire::memory("");
+        let mut parts = ChunkWriter::start(out.writer().unwrap(), &head, framing).unwrap();
         for part in ["hello", "", " world!"] {
             parts.send(part.as_bytes()).unwrap();
         }
         parts.finish().unwrap();
-        String::from_utf8(out).unwrap()
+        String::from_utf8(out.written()).unwrap()
     }
 
     #[test]
@@ -219,11 +225,11 @@ mod tests {
 
     #[test]
     fn a_dropped_writer_leaves_the_body_unfinished() {
-        let mut out = Vec::new();
-        let mut parts = ChunkWriter::start(&mut out, &Response::new(StatusCode::OK, Vec::new()), Framing::Chunked).unwrap();
+        let mut out = Wire::memory("");
+        let mut parts = ChunkWriter::start(out.writer().unwrap(), &Response::new(StatusCode::OK, Vec::new()), Framing::Chunked).unwrap();
         parts.send(b"part").unwrap();
         drop(parts);
-        assert!(String::from_utf8(out).unwrap().ends_with("4\r\npart\r\n"));
+        assert!(String::from_utf8(out.written()).unwrap().ends_with("4\r\npart\r\n"));
     }
 
     #[test]
@@ -243,9 +249,9 @@ mod tests {
             headers,
             Vec::new(),
         );
-        let mut out = Vec::new();
+        let mut out = Wire::memory("");
         write_request(&mut out, &request).unwrap();
-        let parsed = parse_request(&out, b"", &Limits::new()).unwrap();
+        let parsed = parse_request(&out.written(), b"", &Limits::new()).unwrap();
         assert_eq!(parsed.uri().path(), "/health");
         assert_eq!(parsed.method(), &Method::Get);
     }

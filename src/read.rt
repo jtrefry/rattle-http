@@ -3,8 +3,6 @@
 
 //! Bounded reads of an HTTP/1.1 request from a stream.
 
-use std::io::Read;
-
 use crate::buffered::Buffered;
 use crate::error::Error;
 use crate::limits::Limits;
@@ -13,7 +11,7 @@ use crate::request::Request;
 use crate::response::Response;
 
 /// Read one request from `reader`, honoring `limits`.
-pub fn read_request<R: Read>(reader: &mut Buffered<R>, limits: &Limits) -> Result<Request, Error> {
+pub fn read_request(reader: &mut Buffered, limits: &Limits) -> Result<Request, Error> {
     let head = read_head(reader, limits.max_header_bytes)?;
     let parsed = parse_request_head(&head)?;
     if parsed.content_length > limits.max_body_bytes {
@@ -27,7 +25,7 @@ pub fn read_request<R: Read>(reader: &mut Buffered<R>, limits: &Limits) -> Resul
 }
 
 /// Read one response from `reader`, honoring `limits`.
-pub fn read_response<R: Read>(reader: &mut Buffered<R>, limits: &Limits) -> Result<Response, Error> {
+pub fn read_response(reader: &mut Buffered, limits: &Limits) -> Result<Response, Error> {
     let head = read_head(reader, limits.max_header_bytes)?;
     let parsed = parse_response_head(&head)?;
     let body = match parsed.content_length {
@@ -46,7 +44,7 @@ pub fn read_response<R: Read>(reader: &mut Buffered<R>, limits: &Limits) -> Resu
     Ok(parsed.response.with_body(body))
 }
 
-fn read_until_eof<R: Read>(reader: &mut Buffered<R>, max: usize) -> Result<Vec<u8>, Error> {
+fn read_until_eof(reader: &mut Buffered, max: usize) -> Result<Vec<u8>, Error> {
     let mut body = Vec::new();
     loop {
         let ready = reader.fill()?;
@@ -64,7 +62,7 @@ fn read_until_eof<R: Read>(reader: &mut Buffered<R>, max: usize) -> Result<Vec<u
 
 /// Read through the blank line that ends the head. Scans the buffered bytes
 /// in place and consumes only the head, so body bytes stay in the reader.
-fn read_head<R: Read>(reader: &mut Buffered<R>, max: usize) -> Result<Vec<u8>, Error> {
+fn read_head(reader: &mut Buffered, max: usize) -> Result<Vec<u8>, Error> {
     let mut head = Vec::new();
     loop {
         let available = reader.fill()?;
@@ -94,7 +92,8 @@ fn read_head<R: Read>(reader: &mut Buffered<R>, max: usize) -> Result<Vec<u8>, E
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Cursor, Write};
+    use crate::wire::Wire;
+    use std::io::Write;
     use std::net::{TcpListener, TcpStream};
     use std::thread;
     use std::time::Duration;
@@ -102,7 +101,7 @@ mod tests {
     #[test]
     fn reads_request_from_cursor() {
         let bytes = b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n";
-        let mut cursor = Buffered::new(Cursor::new(bytes.as_slice()));
+        let mut cursor = Buffered::new(Wire::memory(bytes.as_slice()));
         let request = read_request(&mut cursor, &Limits::new()).unwrap();
         assert_eq!(request.uri().path(), "/health");
     }
@@ -118,7 +117,7 @@ mod tests {
                 .unwrap();
         });
         let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let mut reader = Buffered::new(stream);
+        let mut reader = Buffered::new(Wire::new(stream));
         let request = read_request(&mut reader, &Limits::new()).unwrap();
         assert_eq!(request.uri().path(), "/health");
     }
@@ -126,7 +125,7 @@ mod tests {
     #[test]
     fn rejects_headers_over_the_cap() {
         let bytes = b"GET /health HTTP/1.1\r\nHost: localhost\r\nX-Long: abcdefghij\r\n\r\n";
-        let mut cursor = Buffered::new(Cursor::new(bytes.as_slice()));
+        let mut cursor = Buffered::new(Wire::memory(bytes.as_slice()));
         let error = read_request(&mut cursor, &Limits::with_caps(32, 1024)).unwrap_err();
         assert_eq!(error.status_code(), 413);
     }
@@ -143,7 +142,7 @@ mod tests {
         stream
             .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
-        let mut reader = Buffered::new(stream);
+        let mut reader = Buffered::new(Wire::new(stream));
         let error = read_request(&mut reader, &Limits::new()).unwrap_err();
         assert_eq!(error.status_code(), 408);
     }
@@ -151,7 +150,7 @@ mod tests {
     #[test]
     fn leaves_the_next_request_in_the_reader() {
         let bytes = b"POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nokGET /b HTTP/1.1\r\nHost: a\r\n\r\n";
-        let mut cursor = Buffered::new(Cursor::new(bytes.as_slice()));
+        let mut cursor = Buffered::new(Wire::memory(bytes.as_slice()));
         let first = read_request(&mut cursor, &Limits::new()).unwrap();
         assert_eq!(first.body(), b"ok");
         let second = read_request(&mut cursor, &Limits::new()).unwrap();
@@ -161,7 +160,7 @@ mod tests {
     #[test]
     fn reads_response_from_cursor() {
         let bytes = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
-        let mut cursor = Buffered::new(Cursor::new(bytes.as_slice()));
+        let mut cursor = Buffered::new(Wire::memory(bytes.as_slice()));
         let response = read_response(&mut cursor, &Limits::new()).unwrap();
         assert_eq!(response.body(), b"ok");
     }

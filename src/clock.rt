@@ -1,0 +1,72 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! The time, proved not to panic.
+//!
+//! The standard `Instant::now`, `SystemTime::now` and `thread::sleep` panic if
+//! Linux refuses the call. These carry on.
+
+#![dialect(Rattle)]
+
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+/// A moment on a clock that never goes back, for measuring how long something
+/// takes.
+#[derive(Clone, Copy, Drop)]
+pub struct Moment {
+    at: Option<Instant>,
+}
+
+impl Moment {
+    /// This moment.
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    pub fn now() -> Moment {
+        Moment { at: Instant::try_now().ok() }
+    }
+
+    /// The moment `wait` after this one.
+    #[partial]
+    #[never_panics]
+    pub fn after(self, wait: Duration) -> Moment {
+        match self.at {
+            Some(at) => Moment { at: at.checked_add(wait) },
+            None => self,
+        }
+    }
+
+    /// How long after `earlier` this is, or zero if it is not.
+    #[partial]
+    #[never_panics]
+    pub fn since(self, earlier: Moment) -> Duration {
+        match (self.at, earlier.at) {
+            (Some(at), Some(earlier)) => at.saturating_duration_since(earlier),
+            _ => Duration::ZERO,
+        }
+    }
+
+    /// How long ago this was.
+    #[partial]
+    #[never_panics]
+    #[unconfined]
+    pub fn elapsed(self) -> Duration {
+        Moment::now().since(self)
+    }
+}
+
+/// Wait for at least `wait`.
+#[partial]
+#[never_panics]
+#[unconfined]
+pub fn pause(wait: Duration) {
+    let _ = std::thread::try_sleep(wait);
+}
+
+/// The time since the start of 1970, in UTC.
+#[partial]
+#[never_panics]
+#[unconfined]
+pub fn unix_time() -> Duration {
+    UNIX_EPOCH.try_elapsed().unwrap_or(Duration::ZERO)
+}
