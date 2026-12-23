@@ -2,6 +2,8 @@
 
 HTTP/1.1 types, request parse, response write, bounded reads, WebSocket frames, and a small client for [Rattle](https://github.com/anthropics/rattle). The whole library is proved not to panic: `#![never_panics]` in `src/lib.rt` covers every function, and a change that could panic fails the build.
 
+**Building an app?** This is one of the parts. Start with [Rattle Web](https://github.com/jtrefry/rattle-web) for websites and web apps, or [Rattle Tiny API](https://github.com/jtrefry/rattle-tiny-api) for JSON APIs: frameworks for building with AI, where the compiler checks the work.
+
 This library is part of [Rattle Tiny API](https://github.com/jtrefry/rattle-tiny-api). Goals, architecture, and coding patterns live in that repository:
 
 - [Architecture](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/architecture/README.md)
