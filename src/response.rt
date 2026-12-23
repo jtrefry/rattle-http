@@ -3,25 +3,18 @@
 
 //! HTTP response.
 
-use std::fmt;
-
-use crate::body::BodyStream;
 use crate::header::HeaderMap;
 use crate::status::StatusCode;
-use crate::upgrade::OnUpgrade;
 use crate::Version;
 
-/// HTTP response with a buffered body, or a streamed one.
-///
-/// A streamed body is read once, when the response is written, so a response
-/// is not `Clone`.
+/// HTTP response with its whole body. A body sent in parts goes through a
+/// [`ChunkWriter`](crate::ChunkWriter).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Response {
     status: StatusCode,
     version: Version,
     headers: HeaderMap,
     body: Vec<u8>,
-    stream: Option<Box<dyn BodyStream>>,
-    upgrade: Option<Box<dyn OnUpgrade>>,
 }
 
 impl Response {
@@ -33,58 +26,7 @@ impl Response {
             version: Version::Http11,
             headers: HeaderMap::new(),
             body: body.into(),
-            stream: None,
-            upgrade: None,
         }
-    }
-
-    /// Build a response whose body comes from `stream`, chunk by chunk, as it
-    /// is written. Use it to send a page shell before slow sections are
-    /// ready, or a body too large to hold in memory.
-    pub fn streaming(status: StatusCode, stream: impl BodyStream + 'static) -> Response {
-        Response {
-            status,
-            version: Version::Http11,
-            headers: HeaderMap::new(),
-            body: Vec::new(),
-            stream: Some(Box::new(stream)),
-            upgrade: None,
-        }
-    }
-
-    /// Build a `101 Switching Protocols` response. After the server writes
-    /// the head, it hands the connection to `on_upgrade`, which owns it until
-    /// it returns. The caller adds the `Upgrade` and `Connection` headers.
-    pub fn upgrade(on_upgrade: impl OnUpgrade + 'static) -> Response {
-        Response {
-            status: StatusCode::SWITCHING_PROTOCOLS,
-            version: Version::Http11,
-            headers: HeaderMap::new(),
-            body: Vec::new(),
-            stream: None,
-            upgrade: Some(Box::new(on_upgrade)),
-        }
-    }
-
-    /// Whether the connection is handed over after this response.
-    pub fn is_upgrade(&self) -> bool {
-        self.upgrade.is_some()
-    }
-
-    /// Take the upgrade handler out, once.
-    pub fn take_upgrade(&mut self) -> Option<Box<dyn OnUpgrade>> {
-        self.upgrade.take()
-    }
-
-    /// Whether the body is streamed. A streamed response has an empty
-    /// [`Response::body`].
-    pub fn is_streaming(&self) -> bool {
-        self.stream.is_some()
-    }
-
-    /// Take the body stream out, leaving an empty buffered body.
-    pub fn take_stream(&mut self) -> Option<Box<dyn BodyStream>> {
-        self.stream.take()
     }
 
     /// Status code.
@@ -112,7 +54,7 @@ impl Response {
         &mut self.headers
     }
 
-    /// Buffered body. Empty for a streamed response.
+    /// The body.
     pub fn body(&self) -> &[u8] {
         &self.body
     }
@@ -135,19 +77,6 @@ impl Response {
     }
 }
 
-impl fmt::Debug for Response {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Response")
-            .field("status", &self.status)
-            .field("version", &self.version)
-            .field("headers", &self.headers)
-            .field("body", &self.body)
-            .field("streaming", &self.stream.is_some())
-            .field("upgrade", &self.upgrade.is_some())
-            .finish()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,7 +87,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.body(), b"ok");
         assert_eq!(response.version(), Version::Http11);
-        assert!(!response.is_streaming());
     }
 
     #[test]
@@ -176,27 +104,5 @@ mod tests {
         let mut response = Response::new(StatusCode::OK, b"ok");
         *response.status_mut() = StatusCode::CREATED;
         assert_eq!(response.status(), StatusCode::CREATED);
-    }
-
-    #[test]
-    fn streaming_response_hands_over_its_stream_once() {
-        let mut chunks = vec![b"a".to_vec()].into_iter();
-        let mut response = Response::streaming(StatusCode::OK, move || chunks.next().map(Ok));
-        assert!(response.is_streaming());
-        assert!(response.body().is_empty());
-        assert!(format!("{response:?}").contains("streaming: true"));
-        let mut stream = response.take_stream().unwrap();
-        assert_eq!(stream.next_chunk().unwrap().unwrap(), b"a");
-        assert!(response.take_stream().is_none());
-    }
-
-    #[test]
-    fn upgrade_response_hands_over_its_handler_once() {
-        let mut response = Response::upgrade(|_upgraded: crate::Upgraded| {});
-        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
-        assert!(response.is_upgrade());
-        assert!(!response.is_streaming());
-        assert!(response.take_upgrade().is_some());
-        assert!(!response.is_upgrade());
     }
 }

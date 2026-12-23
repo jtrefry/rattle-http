@@ -1,29 +1,9 @@
 // Copyright 2026 James Trefry
 // SPDX-License-Identifier: MIT
 
-//! Streamed response bodies.
+//! How a body sent in parts ends.
 
-use std::io;
-
-/// Source of a streamed body. Each call returns the next chunk, `None` at the
-/// end, or an error that aborts the response.
-///
-/// A closure `FnMut() -> Option<io::Result<Vec<u8>>>` is a stream.
-pub trait BodyStream: Send {
-    /// Next chunk of the body. Empty chunks are skipped.
-    fn next_chunk(&mut self) -> Option<io::Result<Vec<u8>>>;
-}
-
-impl<F> BodyStream for F
-where
-    F: FnMut() -> Option<io::Result<Vec<u8>>> + Send,
-{
-    fn next_chunk(&mut self) -> Option<io::Result<Vec<u8>>> {
-        self()
-    }
-}
-
-/// How a streamed body ends on the wire.
+/// How a body sent in parts ends on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Framing {
     /// `Transfer-Encoding: chunked`, for HTTP/1.1 peers. The connection can
@@ -31,17 +11,4 @@ pub enum Framing {
     Chunked,
     /// Raw bytes ended by closing the connection, for HTTP/1.0 peers.
     UntilClose,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn closure_is_a_stream() {
-        let mut chunks = vec![b"a".to_vec()].into_iter();
-        let mut stream = move || chunks.next().map(Ok);
-        assert_eq!(stream.next_chunk().unwrap().unwrap(), b"a");
-        assert!(stream.next_chunk().is_none());
-    }
 }

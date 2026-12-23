@@ -5,6 +5,26 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "http",
+    # A test that fails has to panic. The library itself may not.
+    unproved_tests = [
+        "buffered-tests",
+        "client-tests",
+        "cookie-tests",
+        "error-tests",
+        "header-tests",
+        "tests",
+        "limits-tests",
+        "method-tests",
+        "parse-tests",
+        "read-tests",
+        "request-tests",
+        "response-tests",
+        "status-tests",
+        "uri-tests",
+        "url-tests",
+        "write-tests",
+        "ws-tests",
+    ],
     deps = ["@rattle//library/std"],
 )
 
@@ -12,6 +32,8 @@ rattle_test(
     name = "http_test",
     size = "small",
     crate = ":http",
+    # Only the test modules above go unproved. `:http` is proved in full.
+    proved = False,
 )
 
 rattle_library(
