@@ -1,0 +1,26 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! Threads that wait on a [`Watched`](crate::Watched).
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use crate::{spawn, Watched};
+
+#[test]
+fn every_job_is_taken_once_and_in_order() {
+    let jobs = Arc::new(Watched::new(VecDeque::new()));
+    let done = Arc::new(Watched::new(Vec::new()));
+    let (todo, finished) = (Arc::clone(&jobs), Arc::clone(&done));
+    spawn(move || loop {
+        let job: u32 = todo.wait_for(|jobs| jobs.pop_front());
+        finished.change(|done| done.push(job));
+    });
+    for job in 0..500u32 {
+        jobs.change(|jobs| jobs.push_back(job));
+    }
+    let all = done.wait_for(|done| if done.len() == 500 { Some(done.clone()) } else { None });
+    assert_eq!(all, (0..500).collect::<Vec<u32>>());
+    assert!(jobs.lock().is_empty());
+}

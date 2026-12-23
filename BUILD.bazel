@@ -23,6 +23,7 @@ rattle_library(
         "uri-tests",
         "url-tests",
         "write-tests",
+        "watched_tests",
         "ws-tests",
     ],
     deps = ["@rattle//library/std"],

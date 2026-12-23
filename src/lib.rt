@@ -10,7 +10,7 @@
 //! frames.
 //!
 //! The whole library is proved not to panic. It also has what a proved server
-//! needs in place of the standard library's own: a lock ([`Mutex`]), threads
+//! needs in place of the standard library's own: locks ([`Mutex`] and [`Watched`]), threads
 //! ([`spawn`]), a log ([`log`]), and a clock ([`Moment`], [`unix_time`],
 //! [`pause`]).
 
@@ -34,6 +34,8 @@ mod status;
 mod sync;
 mod uri;
 mod url;
+#[cfg(test)]
+mod watched_tests;
 mod wire;
 mod write;
 pub mod ws;
@@ -52,7 +54,7 @@ pub use read::{read_request, read_response};
 pub use request::Request;
 pub use response::Response;
 pub use status::StatusCode;
-pub use sync::{log, print, spawn, Mutex, MutexGuard};
+pub use sync::{log, print, spawn, Mutex, MutexGuard, Watched};
 pub use uri::Uri;
 pub use url::Url;
 pub use wire::Wire;
