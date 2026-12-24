@@ -1,36 +1,103 @@
-# rattle-http
+<p align="center">
+  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-http: HTTP/1.1 and WebSockets. Proved never to panic. The picture is of Stormcaller, a red and blue rattlesnake in a thunderstorm.">
+</p>
 
-HTTP/1.1 types, request parse, response write, bounded reads, WebSocket frames, and a small client for [Rattle](https://github.com/anthropics/rattle). The whole library is proved not to panic: `#![never_panics]` in `src/lib.rt` covers every function, and a change that could panic fails the build.
+<h1 align="center">rattle-http</h1>
 
-**Building an app?** This is one of the parts. Start with [Rattle Web](https://github.com/jtrefry/rattle-web) for websites and web apps, or [Rattle Tiny API](https://github.com/jtrefry/rattle-tiny-api) for JSON APIs: frameworks for building with AI, where the compiler checks the work.
+<p align="center">
+  <b>HTTP/1.1 and WebSockets for <a href="https://github.com/anthropics/rattle">Rattle</a>, proved never to panic on what a stranger sends.</b>
+</p>
 
-This library is part of [Rattle Tiny API](https://github.com/jtrefry/rattle-tiny-api). Goals, architecture, and coding patterns live in that repository:
+<p align="center">
+  <a href="https://github.com/jtrefry/rattle-http/actions/workflows/test.yml"><img src="https://github.com/jtrefry/rattle-http/actions/workflows/test.yml/badge.svg?branch=main" alt="Tests"></a>
+  <img src="https://img.shields.io/badge/never_panics-proved-12a071" alt="Never panics: proved">
+  <img src="https://img.shields.io/badge/status-research_preview-orange" alt="Status: research preview">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+</p>
 
-- [Architecture](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/architecture/README.md)
-- [Coding patterns](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/architecture/patterns.md)
-- [Library plan](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/plans/libraries.md)
+<p align="center">
+  <a href="#an-example">Example</a> · <a href="#what-a-stranger-can-send">Safety</a> · <a href="#reference">Reference</a> · <a href="#try-it">Try it</a>
+</p>
+
+The code that reads a request meets the internet first. Here, the compiler proves that nothing in it can panic, whatever arrives: `#![never_panics]` in `src/lib.rt` covers every function, and a change that could panic does not build.
+
+**Building an app?** Start one level up, where more is done for you: [rattle-web](https://github.com/jtrefry/rattle-web) for websites and web apps, or [rattle-tiny-api](https://github.com/jtrefry/rattle-tiny-api) for JSON APIs. They are frameworks for building with AI, where the compiler checks the work, and this library is one of their parts. Use it directly for something of your own.
+
+## An example
+
+```rust
+#![dialect(Rust)]
+#![never_panics]
+
+use std::net::TcpListener;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use http::{read_request, write_response, Buffered, Error, Limits, Request, Response, StatusCode, Wire};
+
+fn answer(request: &Request) -> Response {
+    match request.uri().path() {
+        "/" => Response::new(StatusCode::OK, "hello\n"),
+        _ => Response::new(StatusCode::NOT_FOUND, "no such page\n"),
+    }
+}
+
+/// Each failure to read a request has its own status, such as 408 or 413.
+fn refuse(error: &Error) -> Response {
+    let status = StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::BAD_REQUEST);
+    Response::new(status, format!("{error}\n"))
+}
+
+fn main() -> ExitCode {
+    let Ok(listener) = TcpListener::bind("127.0.0.1:3000") else {
+        http::log("port 3000 is taken");
+        return ExitCode::FAILURE;
+    };
+    loop {
+        let Ok((stream, _)) = listener.accept() else { continue };
+        let mut reader = Buffered::new(Wire::new(stream));
+        let Ok(mut writer) = reader.source().writer() else { continue };
+        reader.source_mut().finish_within(Duration::from_secs(5));
+        let mut response = match read_request(&mut reader, &Limits::new()) {
+            Ok(request) => answer(&request),
+            Err(error) => refuse(&error),
+        };
+        response.set_header("connection", "close");
+        let _ = write_response(&mut writer, &response);
+    }
+}
+```
+
+CI builds this program on every change, and the compiler proves that it cannot panic. It answers one visitor at a time, to keep it short. For a real server, use [rattle-axum](https://github.com/jtrefry/rattle-axum), which adds routes, threads, a log, and a clean stop.
+
+## What a stranger can send
+
+| They send | What happens |
+|---|---|
+| A header or body with no end | Capped: 8 KiB of headers and 1 MiB of body, unless you choose other `Limits` |
+| A request that trickles in | `408` once your time limit passes |
+| `Transfer-Encoding` on a request | Refused, which keeps request smuggling out |
+| A WebSocket message that claims to be huge | Its length is checked before any memory is set aside |
+| WebSocket frames that break the rules | Refused: reserved bits, unknown kinds, and unmasked, split, or oversized frames where they are not allowed |
+
+## Reference
 
 The public names follow the Rust [`http`](https://docs.rs/http) and [`hyper`](https://docs.rs/hyper) crates.
 
-## Public API
+| Take | To get |
+|---|---|
+| `Request`, `Response`, `Method`, `Uri`, `HeaderMap`, `StatusCode`, `Version` | The parts of HTTP, with whole bodies in memory |
+| `read_request`, `read_response` | One message from a connection, within `Limits` |
+| `write_request`, `write_response` | One message sent |
+| `parse_request`, `parse_response`, and `parse_request_head`, `parse_response_head` | The same from bytes you already have |
+| `Client` | Outbound calls: `get`, `post`, and `send`, to an `http://` `Url` |
+| `SetCookie`, `parse_cookies` | Cookies, safe unless you say otherwise |
+| `ChunkWriter` | A body sent in parts |
+| `ws::read_frame`, `ws::write_frame` | WebSocket frames (RFC 6455), and `ws::websocket_accept` for the handshake |
+| `Wire`, `Buffered` | A connection, or memory in tests, and the reader over it |
+| `Mutex`, `Watched`, `spawn`, `log`, `print`, `Moment`, `unix_time`, `pause` | What a server needs in place of the standard library's own, which may panic |
 
-This slice covers:
-
-- `Method`, `Uri`, `HeaderMap`, `StatusCode`, and `Version`
-- `Request` and `Response` with buffered bodies
-- `parse_request`, `parse_request_head`, `parse_response`, and `parse_response_head`
-- `read_request` and `read_response` with `Limits` (`Limits::new` defaults to 8 KiB headers and 1 MiB body; `Limits::with_caps` sets both)
-- `write_request` and `write_response`
-- `Url` for absolute `http://` addresses
-- `Client::get`, `Client::post`, and `Client::send` for outbound HTTP calls
-- `Error`, with an HTTP status for each failure, including `408` when a socket read times out
-- `ChunkWriter`, which sends a body in parts with a `Framing`
-- `Wire`, one end of a connection: a `TcpStream`, or memory in tests. It is one type and not a trait, since the standard `Read` and `Write` have methods that make no promise about panics, so code that uses them cannot be proved.
-- `Buffered`, the reader over a `Wire` that `read_request`, `read_response`, and `ws::read_frame` take
-- `Mutex`, `Watched`, `spawn`, `log`, `print`, `Moment`, `unix_time`, and `pause`: what a server needs in place of the standard lock, threads, output, and clock, which may panic
-- `ws::read_frame`, `ws::write_frame`, `ws::Frame`, `ws::OpCode`, `ws::websocket_accept`, and `ws::is_websocket_key` for RFC 6455 WebSockets
-
-HTTP/1.1 only. Keep-alive and Content-Length are in this slice. `Request::set_header` and `Response::set_header` replace a header by name. The client speaks HTTP. `https://` URLs are rejected.
+`Wire` is one type and not a trait, since the standard `Read` and `Write` have methods that make no promise about panics, so code that uses them cannot be proved. `set_header` replaces a header by name.
 
 ### Bodies sent in parts
 
@@ -56,31 +123,34 @@ A `101` response is written with no `Content-Length`. The server then keeps usin
 
 The `ws` module is the WebSocket wire layer only: one frame in, one frame out. `read_frame(reader, max_payload, require_mask, compression)` checks the length against the cap before it allocates, and refuses reserved bits, unknown opcodes, unmasked client frames when asked, and control frames that are split or over 125 bytes. `write_frame` writes one frame in one write. The SHA-1 that the handshake key needs is private to this module. Message assembly, pings, and the close handshake are in [`rattle-axum`](https://github.com/jtrefry/rattle-axum)'s `ws` module. `compression` says whether the handshake agreed on `permessage-deflate`. Only then may a frame be marked `compressed`.
 
-## Clone
+## Try it
 
-Develop on x86-64 Linux. Sibling clones under one parent folder are the local Bazel layout:
+Rattle builds on x86-64 Linux. You need `git`, `curl`, and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`. The compiler and the libraries sit side by side in one folder:
 
-```
-git clone https://github.com/anthropics/rattle.git
-git clone https://github.com/jtrefry/rattle-http.git
-git clone https://github.com/jtrefry/rattle-tiny-api.git
-```
+```sh
+mkdir rattle-dev && cd rattle-dev
+git clone https://github.com/anthropics/rattle
+git -C rattle checkout 3237c1496bb7566637d2bacf51c67d8c984d4e56
+git clone https://github.com/jtrefry/rattle-http
 
-On the VM those folders live under `/home/j`. `MODULE.bazel` points `rattle` at `../rattle/rattle`.
-
-## Build and test
-
-```
-bazel test //:http_test
-```
-
-A faster unproved build of the library:
-
-```
-bazel build //:http_unproved
+# A prebuilt compiler, so you need not bootstrap it
+mkdir -p rattle/rattle/build
+curl -fsSL -o rattle/rattle/build/rattle https://github.com/jtrefry/rattle-tiny-api/releases/download/rattle-3237c14/rattle
+echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  rattle/rattle/build/rattle" | sha256sum -c
+chmod +x rattle/rattle/build/rattle
 ```
 
-## Use from another Bazel module
+Then run the program above, and open <http://127.0.0.1:3000>:
+
+```sh
+cd rattle-http && bazel run //:hello
+```
+
+The first build also checks the proofs of the standard library, which takes 10 minutes or more. Later builds reuse them.
+
+## Use it in your app
+
+Add this to `MODULE.bazel`, and `@rattle_http//:http` to the `deps` in `BUILD.bazel`:
 
 ```
 bazel_dep(name = "rattle_http")
@@ -90,12 +160,28 @@ local_path_override(
 )
 ```
 
-Then depend on `@rattle_http//:http`.
+Rattle has no package registry, so an app names the folder of each library it uses.
 
-## Publishing
+## Read this before you ship
 
-Rattle has no official crate registry. Publish this library by tagging a GitHub release, such as `v0.1.0`. Consumers depend on that git revision with Bazel. Local builds use the sibling clone.
+- **Rattle is a research preview.** Anthropic says it is not security audited and should not be used in production. The same goes for this library.
+- **What is proved:** memory safety, and that no function here can panic, whatever it is given. The rest is tested, not proved. Rattle's [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) says what its proofs rest on.
+- **Running out of memory** still ends the process.
+- **No TLS.** Put a proxy such as Caddy in front. The client refuses `https://` addresses.
+- **HTTP/1.1 only.** The client cannot read a chunked response yet.
 
-## License
+## The family
 
-MIT License. See [LICENSE](LICENSE).
+| Repo | What it is |
+|---|---|
+| [rattle-web](https://github.com/jtrefry/rattle-web) | Websites and web apps: pages, sign-in, sessions, assets |
+| [rattle-tiny-api](https://github.com/jtrefry/rattle-tiny-api) | JSON APIs: keys, a store, OpenAPI |
+| [rattle-axum](https://github.com/jtrefry/rattle-axum) | The routes, extractors, WebSockets, and server under both |
+| [rattle-http](https://github.com/jtrefry/rattle-http), [rattle-json](https://github.com/jtrefry/rattle-json), [rattle-crypto](https://github.com/jtrefry/rattle-crypto), [rattle-postgres](https://github.com/jtrefry/rattle-postgres), [rattle-gzip](https://github.com/jtrefry/rattle-gzip) | The parts, each usable alone |
+| [rattle-trail](https://github.com/jtrefry/rattle-trail) | A multiplayer 3D game built on all of it |
+
+To work on this library, start with [AGENTS.md](AGENTS.md), and test with `bazel test //...`. The [architecture](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/architecture/README.md) and [coding patterns](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/architecture/patterns.md) are shared by the whole family.
+
+The snake at the top is Stormcaller, one of the rare ones to be found in [Rattle Trail](https://github.com/jtrefry/rattle-trail).
+
+MIT License. See [LICENSE](LICENSE). An independent project, not affiliated with Anthropic.

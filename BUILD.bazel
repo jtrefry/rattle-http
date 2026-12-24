@@ -1,7 +1,7 @@
 # Copyright 2026 James Trefry
 # SPDX-License-Identifier: MIT
 
-load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "http",
@@ -41,4 +41,15 @@ rattle_library(
     name = "http_unproved",
     proved = False,
     deps = ["@rattle//library/std"],
+)
+
+# The program in README.md.
+rattle_binary(
+    name = "hello",
+    root = "examples/hello.rt",
+    srcs = ["examples/hello.rt"],
+    deps = [
+        ":http",
+        "@rattle//library/std",
+    ],
 )
