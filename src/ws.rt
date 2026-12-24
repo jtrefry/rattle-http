@@ -72,6 +72,9 @@ pub struct Frame {
     pub fin: bool,
     /// Frame type.
     pub opcode: OpCode,
+    /// Whether the message that starts here is compressed (RFC 7692). A
+    /// later frame of the same message leaves it false.
+    pub compressed: bool,
     /// Payload bytes, already unmasked.
     pub payload: Vec<u8>,
 }
@@ -82,6 +85,7 @@ impl Frame {
         Frame {
             fin: true,
             opcode,
+            compressed: false,
             payload: payload.into(),
         }
     }
@@ -108,17 +112,20 @@ pub fn is_websocket_key(key: &str) -> bool {
 ///
 /// `max_payload` caps the payload, checked before anything is allocated.
 /// A server passes `require_mask: true`, since RFC 6455 says every client
-/// frame is masked. Reserved bits, unknown opcodes, fragmented or oversized
+/// frame is masked. `compression` says whether the handshake agreed on
+/// `permessage-deflate`; only then may a message be marked as compressed. Other reserved bits, unknown opcodes, fragmented or oversized
 /// control frames, and lengths with the top bit set are refused as
 /// [`Error::Malformed`]. A payload over the cap is [`Error::BodyTooLarge`].
-pub fn read_frame(reader: &mut Buffered, max_payload: usize, require_mask: bool) -> Result<Frame, Error> {
+pub fn read_frame(reader: &mut Buffered, max_payload: usize, require_mask: bool, compression: bool) -> Result<Frame, Error> {
     let mut head = [0u8; 2];
     reader.read_exact(&mut head)?;
-    if head[0] & 0x70 != 0 {
+    let fin = head[0] & 0x80 != 0;
+    let compressed = head[0] & 0x40 != 0;
+    let opcode = OpCode::from_u8(head[0] & 0x0F)?;
+    let starts = matches!(opcode, OpCode::Text | OpCode::Binary);
+    if head[0] & 0x30 != 0 || (compressed && !(compression && starts)) {
         return Err(Error::malformed("WebSocket reserved bits are set"));
     }
-    let fin = head[0] & 0x80 != 0;
-    let opcode = OpCode::from_u8(head[0] & 0x0F)?;
     let masked = head[1] & 0x80 != 0;
     if require_mask && !masked {
         return Err(Error::malformed("WebSocket client frames must be masked"));
@@ -155,7 +162,7 @@ pub fn read_frame(reader: &mut Buffered, max_payload: usize, require_mask: bool)
     if masked {
         apply_mask(&mut payload, mask);
     }
-    Ok(Frame { fin, opcode, payload })
+    Ok(Frame { fin, opcode, compressed, payload })
 }
 
 /// Write `frame` to `writer` in one write.
@@ -168,7 +175,8 @@ pub fn write_frame(writer: &mut Wire, frame: &Frame, mask: Option<[u8; 4]>) -> R
     }
     let length = frame.payload.len();
     let mut out = Vec::with_capacity(length + 14);
-    out.push(if frame.fin { 0x80 } else { 0 } | frame.opcode.as_u8());
+    let compressed = if frame.compressed { 0x40 } else { 0 };
+    out.push(if frame.fin { 0x80 } else { 0 } | compressed | frame.opcode.as_u8());
     let mask_bit = if mask.is_some() { 0x80 } else { 0 };
     if length < 126 {
         out.push(mask_bit | length as u8);
@@ -321,7 +329,7 @@ mod tests {
     #[test]
     fn reads_the_rfc_masked_hello() {
         let bytes = [0x81, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58];
-        let frame = read_frame(&mut Buffered::new(Wire::memory(bytes.to_vec())), 1024, true).unwrap();
+        let frame = read_frame(&mut Buffered::new(Wire::memory(bytes.to_vec())), 1024, true, false).unwrap();
         assert_eq!(frame, Frame::new(OpCode::Text, b"Hello".to_vec()));
     }
 
@@ -338,37 +346,56 @@ mod tests {
             let frame = Frame::new(OpCode::Binary, vec![7u8; size]);
             let mut out = Wire::memory("");
             write_frame(&mut out, &frame, Some([1, 2, 3, 4])).unwrap();
-            let back = read_frame(&mut Buffered::new(Wire::memory(out.written())), 70000, true).unwrap();
+            let back = read_frame(&mut Buffered::new(Wire::memory(out.written())), 70000, true, false).unwrap();
             assert_eq!(back, frame, "{size}");
         }
     }
 
     #[test]
     fn servers_refuse_unmasked_client_frames() {
-        let error = read_frame(&mut Buffered::new(Wire::memory(vec![0x81, 0x00])), 1024, true).unwrap_err();
+        let error = read_frame(&mut Buffered::new(Wire::memory(vec![0x81, 0x00])), 1024, true, false).unwrap_err();
         assert!(error.to_string().contains("masked"));
     }
 
     #[test]
     fn refuses_bad_frames() {
-        let reserved = read_frame(&mut Buffered::new(Wire::memory(vec![0xC1, 0x80, 0, 0, 0, 0])), 1024, true);
+        let reserved = read_frame(&mut Buffered::new(Wire::memory(vec![0xC1, 0x80, 0, 0, 0, 0])), 1024, true, false);
         assert!(reserved.is_err());
-        let unknown = read_frame(&mut Buffered::new(Wire::memory(vec![0x83, 0x80, 0, 0, 0, 0])), 1024, true);
+        let unknown = read_frame(&mut Buffered::new(Wire::memory(vec![0x83, 0x80, 0, 0, 0, 0])), 1024, true, false);
         assert!(unknown.is_err());
-        let split_ping = read_frame(&mut Buffered::new(Wire::memory(vec![0x09, 0x80, 0, 0, 0, 0])), 1024, true);
+        let split_ping = read_frame(&mut Buffered::new(Wire::memory(vec![0x09, 0x80, 0, 0, 0, 0])), 1024, true, false);
         assert!(split_ping.is_err());
-        let long_ping = read_frame(&mut Buffered::new(Wire::memory(vec![0x89, 0xFE, 0, 126])), 1024, true);
+        let long_ping = read_frame(&mut Buffered::new(Wire::memory(vec![0x89, 0xFE, 0, 126])), 1024, true, false);
         assert!(long_ping.is_err());
         let mut top_bit = vec![0x82, 0xFF, 0x80, 0, 0, 0, 0, 0, 0, 0];
         top_bit.extend_from_slice(&[0, 0, 0, 0]);
-        assert!(read_frame(&mut Buffered::new(Wire::memory(top_bit)), 1024, true).is_err());
+        assert!(read_frame(&mut Buffered::new(Wire::memory(top_bit)), 1024, true, false).is_err());
+    }
+
+    #[test]
+    fn only_an_agreed_message_may_be_compressed() {
+        let read = |first: u8, agreed: bool| {
+            read_frame(&mut Buffered::new(Wire::memory(vec![first, 0x80, 0, 0, 0, 0])), 1024, true, agreed)
+        };
+        assert!(read(0xC1, true).unwrap().compressed);
+        assert!(!read(0x81, true).unwrap().compressed);
+        assert!(read(0xC1, false).is_err());
+        // Later frames, control frames, and the other bits never may.
+        for first in [0xC0, 0xC9, 0xA1, 0x91] {
+            assert!(read(first, true).is_err(), "{first:x}");
+        }
+        let mut frame = Frame::new(OpCode::Text, b"x".to_vec());
+        frame.compressed = true;
+        let mut out = Wire::memory("");
+        write_frame(&mut out, &frame, None).unwrap();
+        assert_eq!(out.written(), vec![0xC1, 0x01, b'x']);
     }
 
     #[test]
     fn caps_the_payload_before_reading_it() {
         let mut huge = vec![0x82, 0xFF];
         huge.extend_from_slice(&(1u64 << 40).to_be_bytes());
-        let error = read_frame(&mut Buffered::new(Wire::memory(huge)), 1024, true).unwrap_err();
+        let error = read_frame(&mut Buffered::new(Wire::memory(huge)), 1024, true, false).unwrap_err();
         assert_eq!(error.status_code(), 413);
     }
 
@@ -381,7 +408,7 @@ mod tests {
 
     #[test]
     fn a_cut_frame_is_an_eof() {
-        let error = read_frame(&mut Buffered::new(Wire::memory(vec![0x81, 0x85, 0x37])), 1024, true).unwrap_err();
+        let error = read_frame(&mut Buffered::new(Wire::memory(vec![0x81, 0x85, 0x37])), 1024, true, false).unwrap_err();
         assert!(matches!(error, Error::UnexpectedEof));
     }
 }
