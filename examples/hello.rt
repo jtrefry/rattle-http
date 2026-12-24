@@ -1,0 +1,45 @@
+// Copyright 2026 James Trefry
+// SPDX-License-Identifier: MIT
+
+//! The program in README.md.
+
+#![dialect(Rust)]
+#![never_panics]
+
+use std::net::TcpListener;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use http::{read_request, write_response, Buffered, Error, Limits, Request, Response, StatusCode, Wire};
+
+fn answer(request: &Request) -> Response {
+    match request.uri().path() {
+        "/" => Response::new(StatusCode::OK, "hello\n"),
+        _ => Response::new(StatusCode::NOT_FOUND, "no such page\n"),
+    }
+}
+
+/// Each failure to read a request has its own status, such as 408 or 413.
+fn refuse(error: &Error) -> Response {
+    let status = StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::BAD_REQUEST);
+    Response::new(status, format!("{error}\n"))
+}
+
+fn main() -> ExitCode {
+    let Ok(listener) = TcpListener::bind("127.0.0.1:3000") else {
+        http::log("port 3000 is taken");
+        return ExitCode::FAILURE;
+    };
+    loop {
+        let Ok((stream, _)) = listener.accept() else { continue };
+        let mut reader = Buffered::new(Wire::new(stream));
+        let Ok(mut writer) = reader.source().writer() else { continue };
+        reader.source_mut().finish_within(Duration::from_secs(5));
+        let mut response = match read_request(&mut reader, &Limits::new()) {
+            Ok(request) => answer(&request),
+            Err(error) => refuse(&error),
+        };
+        response.set_header("connection", "close");
+        let _ = write_response(&mut writer, &response);
+    }
+}
