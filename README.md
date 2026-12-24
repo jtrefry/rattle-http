@@ -123,6 +123,12 @@ A `101` response is written with no `Content-Length`. The server then keeps usin
 
 The `ws` module is the WebSocket wire layer only: one frame in, one frame out. `read_frame(reader, max_payload, require_mask, compression)` checks the length against the cap before it allocates, and refuses reserved bits, unknown opcodes, unmasked client frames when asked, and control frames that are split or over 125 bytes. `write_frame` writes one frame in one write. The SHA-1 that the handshake key needs is private to this module. Message assembly, pings, and the close handshake are in [`rattle-axum`](https://github.com/jtrefry/rattle-axum)'s `ws` module. `compression` says whether the handshake agreed on `permessage-deflate`. Only then may a frame be marked `compressed`.
 
+## See it in a live game
+
+[![A hiker on a forest path at a coiled golden rattlesnake, with a red ring that shows how far it can bite.](https://raw.githubusercontent.com/jtrefry/rattle-trail/main/docs/images/trail.jpg)](https://rattletrail.com)
+
+**[Play Rattle Trail now](https://rattletrail.com)**, free in your browser. It is a multiplayer 3D game, and the showcase for the whole family. Its servers read every request with this library. The [game's code](https://github.com/jtrefry/rattle-trail) is open too.
+
 ## Try it
 
 Rattle builds on x86-64 Linux. You need `git`, `curl`, and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`. The compiler and the libraries sit side by side in one folder:
@@ -178,7 +184,7 @@ Rattle has no package registry, so an app names the folder of each library it us
 | [rattle-tiny-api](https://github.com/jtrefry/rattle-tiny-api) | JSON APIs: keys, a store, OpenAPI |
 | [rattle-axum](https://github.com/jtrefry/rattle-axum) | The routes, extractors, WebSockets, and server under both |
 | [rattle-http](https://github.com/jtrefry/rattle-http), [rattle-json](https://github.com/jtrefry/rattle-json), [rattle-crypto](https://github.com/jtrefry/rattle-crypto), [rattle-postgres](https://github.com/jtrefry/rattle-postgres), [rattle-gzip](https://github.com/jtrefry/rattle-gzip) | The parts, each usable alone |
-| [rattle-trail](https://github.com/jtrefry/rattle-trail) | A multiplayer 3D game built on all of it |
+| [rattle-trail](https://github.com/jtrefry/rattle-trail) | The showcase: a multiplayer 3D game. [Play it now](https://rattletrail.com) |
 
 To work on this library, start with [AGENTS.md](AGENTS.md), and test with `bazel test //...`. The [architecture](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/architecture/README.md) and [coding patterns](https://github.com/jtrefry/rattle-tiny-api/blob/main/docs/architecture/patterns.md) are shared by the whole family.
 
