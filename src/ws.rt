@@ -1,4 +1,3 @@
-// Copyright 2026 James Trefry
 // SPDX-License-Identifier: MIT
 
 //! WebSocket frames and the opening handshake key, from RFC 6455.
