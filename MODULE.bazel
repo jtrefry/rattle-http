@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 
-module(name = "rattle_http")
+module(name = "rattle_framework_http")
 
 bazel_dep(name = "rattle")
 
@@ -9,9 +9,9 @@ local_path_override(
     path = "../rattle/rattle",
 )
 
-bazel_dep(name = "rattle_base")
+bazel_dep(name = "rattle_framework_base")
 
 local_path_override(
-    module_name = "rattle_base",
+    module_name = "rattle_framework_base",
     path = "../rattle-base",
 )
