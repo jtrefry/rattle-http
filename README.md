@@ -136,12 +136,12 @@ python3 libs/rattle-framework/scripts/app.py add http
 
 It also adds any other libraries that this one needs.
 
-If you set up your app by hand, add this to `MODULE.bazel`, and add `@rattle_http//:http` to the `deps` in `BUILD.bazel`:
+If you set up your app by hand, add this to `MODULE.bazel`, and add `@rattle_framework_http//:http` to the `deps` in `BUILD.bazel`:
 
 ```
-bazel_dep(name = "rattle_http")
+bazel_dep(name = "rattle_framework_http")
 local_path_override(
-    module_name = "rattle_http",
+    module_name = "rattle_framework_http",
     path = "../rattle-http",
 )
 ```
