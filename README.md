@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-http: HTTP/1.1 and WebSockets. Proved never to panic. The picture is of Stormcaller, a red and blue rattlesnake in a thunderstorm.">
+  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-http: HTTP/1.1 for Rattle. Proved never to panic. The picture is of Stormcaller, a red and blue rattlesnake in a thunderstorm.">
 </p>
 
 <h1 align="center">rattle-http</h1>
 
 <p align="center">
-  <b>HTTP/1.1 and WebSockets for <a href="https://github.com/anthropics/rattle">Rattle</a>, proved never to panic on what a stranger sends.</b>
+  <b>HTTP/1.1 for <a href="https://github.com/anthropics/rattle">Rattle</a>, proved never to panic on what a stranger sends.</b>
 </p>
 
 <p align="center">
@@ -77,8 +77,6 @@ CI builds this program on every change, and the compiler proves that it cannot p
 | A header or body with no end | Capped: 8 KiB of headers and 1 MiB of body, unless you choose other `Limits` |
 | A request that trickles in | `408` once your time limit passes |
 | `Transfer-Encoding` on a request | Refused, which keeps request smuggling out |
-| A WebSocket message that claims to be huge | Its length is checked before any memory is set aside |
-| WebSocket frames that break the rules | Refused: reserved bits, unknown kinds, and unmasked, split, or oversized frames where they are not allowed |
 
 ## Reference
 
@@ -93,7 +91,6 @@ The public names follow the Rust [`http`](https://docs.rs/http) and [`hyper`](ht
 | `Client` | Outbound calls: `get`, `post`, and `send`, to an `http://` `Url`. `send_over` makes the call on a connection that you opened, and only that can reach an `https://` one |
 | `SetCookie`, `parse_cookies` | Cookies, safe unless you say otherwise |
 | `ChunkWriter` | A body sent in parts |
-| `ws::read_frame`, `ws::write_frame` | WebSocket frames (RFC 6455), and `ws::websocket_accept` for the handshake |
 | `Wire`, `Buffered` | A connection, or memory in tests, and the reader over it |
 | `Transport` | What to implement to read and write over another kind of connection, such as TLS |
 | `Mutex`, `Watched`, `spawn`, `log`, `print`, `Moment`, `unix_time`, `pause` | What a server needs in place of the standard library's own, which may panic. They come from [rattle-base](https://github.com/jtrefry/rattle-base), under the same names |
@@ -118,11 +115,9 @@ parts.finish()?;
 
 Requests and responses that arrive with `Transfer-Encoding` are refused, which keeps request smuggling out. The client cannot read a chunked response yet.
 
-### WebSocket frames
+### After an upgrade
 
-A `101` response is written with no `Content-Length`. The server then keeps using the same `Buffered` reader, so no frame sent right after the handshake is lost.
-
-The `ws` module is the WebSocket wire layer only: one frame in, one frame out. `read_frame(reader, max_payload, require_mask, compression)` checks the length against the cap before it allocates, and refuses reserved bits, unknown opcodes, unmasked client frames when asked, and control frames that are split or over 125 bytes. `write_frame` writes one frame in one write. The SHA-1 that the handshake key needs is private to this module. Message assembly, pings, and the close handshake are in [`rattle-axum`](https://github.com/jtrefry/rattle-axum)'s `ws` module. `compression` says whether the handshake agreed on `permessage-deflate`. Only then may a frame be marked `compressed`.
+A `101` response is written with no `Content-Length`. The server then keeps using the same `Buffered` reader, so nothing sent right after the handshake is lost. [rattle-websocket](https://github.com/jtrefry/rattle-websocket) does this for WebSockets.
 
 ## See it in a live game
 
