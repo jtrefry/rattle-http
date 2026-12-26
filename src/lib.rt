@@ -8,10 +8,9 @@
 //! limits, read timeouts, outbound GET and POST over HTTP, and WebSocket
 //! frames.
 //!
-//! The whole library is proved not to panic. It also has what a proved server
-//! needs in place of the standard library's own: locks ([`Mutex`] and [`Watched`]), threads
-//! ([`spawn`]), a log ([`log`]), and a clock ([`Moment`], [`unix_time`],
-//! [`pause`]).
+//! The whole library is proved not to panic. The locks, threads, log and clock
+//! that a proved server needs are in `rattle-base`, and have their names here
+//! too.
 
 #![dialect(Rust)]
 #![never_panics]
@@ -19,7 +18,6 @@
 mod body;
 mod buffered;
 mod client;
-mod clock;
 mod cookie;
 mod error;
 mod header;
@@ -30,19 +28,16 @@ mod read;
 mod request;
 mod response;
 mod status;
-mod sync;
 mod uri;
 mod url;
-#[cfg(test)]
-mod watched_tests;
 mod wire;
 mod write;
 pub mod ws;
 
+pub use base::{log, pause, print, spawn, unix_time, Moment, Mutex, MutexGuard, Watched};
 pub use body::Framing;
 pub use buffered::Buffered;
 pub use client::Client;
-pub use clock::{pause, unix_time, Moment};
 pub use cookie::{parse_cookies, SameSite, SetCookie};
 pub use error::Error;
 pub use header::HeaderMap;
@@ -53,7 +48,6 @@ pub use read::{read_request, read_response};
 pub use request::Request;
 pub use response::Response;
 pub use status::StatusCode;
-pub use sync::{log, print, spawn, Mutex, MutexGuard, Watched};
 pub use uri::Uri;
 pub use url::Url;
 pub use wire::Wire;
