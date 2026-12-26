@@ -50,7 +50,7 @@ pub use response::Response;
 pub use status::StatusCode;
 pub use uri::Uri;
 pub use url::Url;
-pub use wire::Wire;
+pub use wire::{Transport, Wire};
 pub use write::{write_request, write_response, write_response_head, ChunkWriter};
 
 /// HTTP version on a request or response.

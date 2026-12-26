@@ -3,6 +3,7 @@
 //! Bounded reads of an HTTP/1.1 request from a stream.
 
 use crate::buffered::Buffered;
+use crate::wire::Transport;
 use crate::error::Error;
 use crate::limits::Limits;
 use crate::parse::{parse_request_head, parse_response_head};
@@ -10,7 +11,7 @@ use crate::request::Request;
 use crate::response::Response;
 
 /// Read one request from `reader`, honoring `limits`.
-pub fn read_request(reader: &mut Buffered, limits: &Limits) -> Result<Request, Error> {
+pub fn read_request<T: Transport>(reader: &mut Buffered<T>, limits: &Limits) -> Result<Request, Error> {
     let head = read_head(reader, limits.max_header_bytes)?;
     let parsed = parse_request_head(&head)?;
     if parsed.content_length > limits.max_body_bytes {
@@ -24,7 +25,7 @@ pub fn read_request(reader: &mut Buffered, limits: &Limits) -> Result<Request, E
 }
 
 /// Read one response from `reader`, honoring `limits`.
-pub fn read_response(reader: &mut Buffered, limits: &Limits) -> Result<Response, Error> {
+pub fn read_response<T: Transport>(reader: &mut Buffered<T>, limits: &Limits) -> Result<Response, Error> {
     let head = read_head(reader, limits.max_header_bytes)?;
     let parsed = parse_response_head(&head)?;
     let body = match parsed.content_length {
@@ -43,7 +44,7 @@ pub fn read_response(reader: &mut Buffered, limits: &Limits) -> Result<Response,
     Ok(parsed.response.with_body(body))
 }
 
-fn read_until_eof(reader: &mut Buffered, max: usize) -> Result<Vec<u8>, Error> {
+fn read_until_eof<T: Transport>(reader: &mut Buffered<T>, max: usize) -> Result<Vec<u8>, Error> {
     let mut body = Vec::new();
     loop {
         let ready = reader.fill()?;
@@ -61,7 +62,7 @@ fn read_until_eof(reader: &mut Buffered, max: usize) -> Result<Vec<u8>, Error> {
 
 /// Read through the blank line that ends the head. Scans the buffered bytes
 /// in place and consumes only the head, so body bytes stay in the reader.
-fn read_head(reader: &mut Buffered, max: usize) -> Result<Vec<u8>, Error> {
+fn read_head<T: Transport>(reader: &mut Buffered<T>, max: usize) -> Result<Vec<u8>, Error> {
     let mut head = Vec::new();
     loop {
         let available = reader.fill()?;
