@@ -5,6 +5,8 @@
 //! This is the wire layer: one frame in, one frame out. Message assembly,
 //! pings, and the close handshake live in `rattle-axum`'s `WebSocket`.
 
+use base::base64;
+
 use crate::buffered::Buffered;
 use crate::error::Error;
 use crate::wire::Wire;
@@ -95,7 +97,7 @@ pub fn websocket_accept(key: &str) -> String {
     let mut input = Vec::with_capacity(key.len() + ACCEPT_GUID.len());
     input.extend_from_slice(key.trim().as_bytes());
     input.extend_from_slice(ACCEPT_GUID);
-    base64_encode(&sha1(&input))
+    base64::encode(&sha1(&input))
 }
 
 /// Whether `key` is a valid `Sec-WebSocket-Key`: base64 of 16 bytes.
@@ -261,55 +263,19 @@ fn sha1(input: &[u8]) -> [u8; 20] {
     digest
 }
 
-fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let first = chunk.first().copied().unwrap_or(0);
-        let second = chunk.get(1).copied().unwrap_or(0);
-        let third = chunk.get(2).copied().unwrap_or(0);
-        let joined = (u32::from(first) << 16) | (u32::from(second) << 8) | u32::from(third);
-        out.push(char::from(ALPHABET[(joined >> 18) as usize & 63]));
-        out.push(char::from(ALPHABET[(joined >> 12) as usize & 63]));
-        if chunk.len() > 1 {
-            out.push(char::from(ALPHABET[(joined >> 6) as usize & 63]));
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(char::from(ALPHABET[joined as usize & 63]));
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
+    use base::hex;
 
     #[test]
     fn sha1_matches_known_vectors() {
-        assert_eq!(hex(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
-        assert_eq!(hex(&sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(hex::encode(&sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        assert_eq!(hex::encode(&sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
         assert_eq!(
-            hex(&sha1(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
+            hex::encode(&sha1(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
             "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
         );
-    }
-
-    #[test]
-    fn base64_pads_short_tails() {
-        assert_eq!(base64_encode(b""), "");
-        assert_eq!(base64_encode(b"f"), "Zg==");
-        assert_eq!(base64_encode(b"fo"), "Zm8=");
-        assert_eq!(base64_encode(b"foo"), "Zm9v");
-        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
     }
 
     #[test]

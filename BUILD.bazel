@@ -2,6 +2,11 @@
 
 load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
 
+DEPS = [
+    "@rattle//library/std",
+    "@rattle_base//:base",
+]
+
 rattle_library(
     name = "http",
     # A test that fails has to panic. The library itself may not.
@@ -22,10 +27,9 @@ rattle_library(
         "uri-tests",
         "url-tests",
         "write-tests",
-        "watched_tests",
         "ws-tests",
     ],
-    deps = ["@rattle//library/std"],
+    deps = DEPS,
 )
 
 rattle_test(
@@ -39,7 +43,7 @@ rattle_test(
 rattle_library(
     name = "http_unproved",
     proved = False,
-    deps = ["@rattle//library/std"],
+    deps = DEPS,
 )
 
 # The program in README.md.
