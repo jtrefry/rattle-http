@@ -114,3 +114,30 @@ impl Wire {
         }
     }
 }
+
+/// What carries bytes both ways. Implement it to talk over something other
+/// than a plain connection.
+pub trait Transport {
+    /// Read some bytes into `out`, and say how many. Zero means the end.
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize>;
+
+    /// Send all of `bytes` now.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()>;
+
+    /// Whether nobody on the way can read or change the bytes, as with TLS
+    /// after the other side's certificate was checked. The client sends an
+    /// `https` request over no other kind.
+    fn is_secure(&self) -> bool {
+        false
+    }
+}
+
+impl Transport for Wire {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        Wire::read(self, out)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        Wire::write(self, bytes)
+    }
+}

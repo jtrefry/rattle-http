@@ -4,32 +4,32 @@
 
 use std::io;
 
-use crate::wire::Wire;
+use crate::wire::{Transport, Wire};
 
 const ROOM: usize = 8 * 1024;
 
-/// Reads from a [`Wire`] through a buffer.
-pub struct Buffered {
-    source: Wire,
+/// Reads from a [`Wire`], or another [`Transport`], through a buffer.
+pub struct Buffered<T = Wire> {
+    source: T,
     buffer: Vec<u8>,
     /// Where the unread bytes start.
     start: usize,
 }
 
-impl Buffered {
+impl<T: Transport> Buffered<T> {
     /// Read `source` through a new buffer.
-    pub fn new(source: Wire) -> Buffered {
+    pub fn new(source: T) -> Buffered<T> {
         Buffered { source, buffer: Vec::new(), start: 0 }
     }
 
     /// What it reads from.
-    pub fn source(&self) -> &Wire {
+    pub fn source(&self) -> &T {
         &self.source
     }
 
     /// What it reads from, to change. Reading from it directly loses the
     /// bytes already in the buffer.
-    pub fn source_mut(&mut self) -> &mut Wire {
+    pub fn source_mut(&mut self) -> &mut T {
         &mut self.source
     }
 

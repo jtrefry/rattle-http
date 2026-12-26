@@ -7,7 +7,7 @@ use std::io;
 use crate::body::Framing;
 use crate::request::Request;
 use crate::response::Response;
-use crate::wire::Wire;
+use crate::wire::{Transport, Wire};
 use crate::HeaderMap;
 
 /// How the header block states the body's length.
@@ -39,14 +39,14 @@ pub fn write_response_head(writer: &mut Wire, response: &Response) -> io::Result
 }
 
 /// Write `request` to `writer`, adding Content-Length when it is missing.
-pub fn write_request(writer: &mut Wire, request: &Request) -> io::Result<()> {
+pub fn write_request<T: Transport>(writer: &mut T, request: &Request) -> io::Result<()> {
     let target = request.uri().as_target();
     let line = [request.method().as_str(), target.as_str(), request.version().as_str()];
     send(writer, head(&line, request.headers(), Length::Fixed(request.body().len())), request.body())
 }
 
 /// Send the headers and the body with as few writes as is cheap.
-fn send(writer: &mut Wire, mut head: Vec<u8>, body: &[u8]) -> io::Result<()> {
+fn send<T: Transport>(writer: &mut T, mut head: Vec<u8>, body: &[u8]) -> io::Result<()> {
     if body.len() <= SMALL_BODY {
         head.extend_from_slice(body);
         return writer.write(&head);

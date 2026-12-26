@@ -14,7 +14,7 @@ use crate::request::Request;
 use crate::response::Response;
 use crate::uri::Uri;
 use crate::url::Url;
-use crate::wire::Wire;
+use crate::wire::{Transport, Wire};
 use crate::write::write_request;
 use crate::HeaderMap;
 use crate::Version;
@@ -62,14 +62,41 @@ impl Client {
         if body.len() > self.limits.max_body_bytes {
             return Err(Error::BodyTooLarge);
         }
-        let url = Url::parse(url)?;
-        let address = (url.host(), url.port())
+        let place = Url::parse(url)?;
+        if place.is_secure() {
+            return Err(Error::malformed("https needs a secure connection: use send_over"));
+        }
+        let address = (place.host(), place.port())
             .to_socket_addrs()?
             .next()
             .ok_or_else(|| Error::malformed("url host has no address"))?;
         let stream = TcpStream::connect_timeout(&address, self.timeout)?;
         stream.set_read_timeout(Some(self.timeout))?;
         stream.set_write_timeout(Some(self.timeout))?;
+        self.send_over(Wire::new(stream), method, url, headers, body)
+    }
+
+    /// [`Client::send`], over a connection that is already open. This is how a
+    /// library that does TLS makes `https` calls.
+    ///
+    /// An `https` address is refused unless the connection says that it is
+    /// secure. The connection keeps its own time limits, since the client's
+    /// timeout cannot reach into it.
+    pub fn send_over<T: Transport>(
+        &self,
+        mut connection: T,
+        method: Method,
+        url: &str,
+        headers: &HeaderMap,
+        body: &[u8],
+    ) -> Result<Response, Error> {
+        if body.len() > self.limits.max_body_bytes {
+            return Err(Error::BodyTooLarge);
+        }
+        let url = Url::parse(url)?;
+        if url.is_secure() && !connection.is_secure() {
+            return Err(Error::malformed("https over a connection that is not secure"));
+        }
         let mut request = Request::new(
             method,
             Uri::parse(url.target())?,
@@ -79,10 +106,8 @@ impl Client {
         );
         request.set_header("Host", &url.host_header());
         request.set_header("Connection", "close");
-        let wire = Wire::new(stream);
-        let mut writer = wire.writer()?;
-        write_request(&mut writer, &request)?;
-        let mut reader = Buffered::new(wire);
+        write_request(&mut connection, &request)?;
+        let mut reader = Buffered::new(connection);
         read_response(&mut reader, &self.limits)
     }
 }
@@ -142,5 +167,49 @@ mod tests {
     fn rejects_https_urls() {
         let error = Client::new().get("https://example.test/").unwrap_err();
         assert_eq!(error.status_code(), 400);
+    }
+
+    /// A connection of another kind: it answers from memory, a few bytes at a
+    /// time, and keeps what was sent.
+    struct Tunnel {
+        secure: bool,
+        answer: Vec<u8>,
+        sent: std::sync::Arc<base::Mutex<Vec<u8>>>,
+    }
+
+    impl Transport for Tunnel {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.answer.len().min(out.len()).min(7);
+            out[..count].copy_from_slice(&self.answer[..count]);
+            self.answer.drain(..count);
+            Ok(count)
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+            self.sent.lock().extend_from_slice(bytes);
+            Ok(())
+        }
+
+        fn is_secure(&self) -> bool {
+            self.secure
+        }
+    }
+
+    #[test]
+    fn calls_go_over_any_transport_and_https_only_over_a_secure_one() {
+        let sent = std::sync::Arc::new(base::Mutex::new(Vec::new()));
+        let tunnel = |secure| Tunnel {
+            secure,
+            answer: b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec(),
+            sent: std::sync::Arc::clone(&sent),
+        };
+        let call = |secure, url| Client::new().send_over(tunnel(secure), Method::Post, url, &HeaderMap::new(), b"hi");
+        assert_eq!(call(false, "https://example.test/a").unwrap_err().status_code(), 400);
+        assert!(sent.lock().is_empty(), "nothing may be sent in the clear");
+        assert_eq!(call(true, "https://example.test/a").unwrap().body(), b"ok");
+        let text = String::from_utf8(sent.lock().clone()).unwrap();
+        assert!(text.starts_with("POST /a HTTP/1.1\r\n") && text.ends_with("\r\n\r\nhi"), "{text}");
+        assert!(text.contains("example.test\r\n"), "{text}");
+        assert_eq!(call(false, "http://example.test/a").unwrap().status(), StatusCode::OK);
     }
 }
