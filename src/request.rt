@@ -70,6 +70,17 @@ impl Request {
         &self.body
     }
 
+    /// Move the body out, and leave an empty one.
+    pub fn take_body(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.body)
+    }
+
+    /// Whether the client waits for `100 Continue` before it sends the body.
+    pub fn waits_to_send(&self) -> bool {
+        self.version == Version::Http11
+            && self.headers.get("expect").is_some_and(|value| value.eq_ignore_ascii_case("100-continue"))
+    }
+
     /// Same request with `body` moved in.
     pub(crate) fn with_body(mut self, body: Vec<u8>) -> Request {
         self.body = body;

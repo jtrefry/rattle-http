@@ -79,6 +79,14 @@ impl Wire {
         }
     }
 
+    /// Say that nothing more will be written. What was written still arrives,
+    /// and the other side can go on sending.
+    pub fn finish(&self) {
+        if let End::Net(stream, _) = &self.end {
+            let _ = stream.shutdown(Shutdown::Write);
+        }
+    }
+
     /// Read some bytes into `out`, and say how many. Zero means the end.
     pub fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         match &mut self.end {
@@ -124,9 +132,9 @@ pub trait Transport {
     /// Send all of `bytes` now.
     fn write(&mut self, bytes: &[u8]) -> io::Result<()>;
 
-    /// Whether nobody on the way can read or change the bytes, as with TLS
-    /// after the other side's certificate was checked. The client sends an
-    /// `https` request over no other kind.
+    /// Whether the connection is encrypted and the other side's certificate
+    /// was checked, as with TLS. The client sends an `https` request only over
+    /// such a connection.
     fn is_secure(&self) -> bool {
         false
     }

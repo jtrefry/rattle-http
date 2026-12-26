@@ -43,7 +43,7 @@ pub use header::HeaderMap;
 pub use limits::Limits;
 pub use method::Method;
 pub use parse::{parse_request, parse_request_head, parse_response, parse_response_head};
-pub use read::{read_request, read_response};
+pub use read::{read_request, read_request_body, read_request_start, read_response};
 pub use request::Request;
 pub use response::Response;
 pub use status::StatusCode;
