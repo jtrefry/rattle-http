@@ -5,7 +5,7 @@
 <h1 align="center">rattle-http</h1>
 
 <p align="center">
-  <b>HTTP/1.1 for <a href="https://github.com/anthropics/rattle">Rattle</a>, proved never to panic on what a stranger sends.</b>
+  <b>Reads and writes HTTP in <a href="https://github.com/anthropics/rattle">Rattle</a>, and is proven never to panic.</b>
 </p>
 
 <p align="center">
