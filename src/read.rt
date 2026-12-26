@@ -12,16 +12,30 @@ use crate::response::Response;
 
 /// Read one request from `reader`, honoring `limits`.
 pub fn read_request<T: Transport>(reader: &mut Buffered<T>, limits: &Limits) -> Result<Request, Error> {
-    let head = read_head(reader, limits.max_header_bytes)?;
-    let parsed = parse_request_head(&head)?;
-    if parsed.content_length > limits.max_body_bytes {
+    let (request, length) = read_request_start(reader, limits)?;
+    if length > limits.max_body_bytes {
         return Err(Error::BodyTooLarge);
     }
-    let mut body = vec![0; parsed.content_length];
-    if parsed.content_length > 0 {
+    read_request_body(reader, request, length)
+}
+
+/// Read a request from `reader` up to its body, and say how long the body is.
+/// The body stays in the reader, for [`read_request_body`] or to be read in
+/// parts.
+pub fn read_request_start<T: Transport>(reader: &mut Buffered<T>, limits: &Limits) -> Result<(Request, usize), Error> {
+    let head = read_head(reader, limits.max_header_bytes)?;
+    let parsed = parse_request_head(&head)?;
+    Ok((parsed.request, parsed.content_length))
+}
+
+/// Read the body of `request`, which is `length` bytes long. All of it goes
+/// into memory, so check the length first.
+pub fn read_request_body<T: Transport>(reader: &mut Buffered<T>, request: Request, length: usize) -> Result<Request, Error> {
+    let mut body = vec![0; length];
+    if length > 0 {
         reader.read_exact(&mut body)?;
     }
-    Ok(parsed.request.with_body(body))
+    Ok(request.with_body(body))
 }
 
 /// Read one response from `reader`, honoring `limits`.
@@ -155,6 +169,19 @@ mod tests {
         assert_eq!(first.body(), b"ok");
         let second = read_request(&mut cursor, &Limits::new()).unwrap();
         assert_eq!(second.uri().path(), "/b");
+    }
+
+    #[test]
+    fn a_long_body_stays_in_the_reader() {
+        let bytes = b"POST /a HTTP/1.1\r\nHost: a\r\nExpect: 100-Continue\r\nContent-Length: 6\r\n\r\nabcdef";
+        let limits = Limits::with_caps(1024, 5);
+        let mut cursor = Buffered::new(Wire::memory(bytes.as_slice()));
+        let (request, length) = read_request_start(&mut cursor, &limits).unwrap();
+        assert!(request.waits_to_send() && request.body().is_empty());
+        assert_eq!((length, cursor.fill().unwrap()), (6, b"abcdef".as_slice()));
+        assert_eq!(read_request_body(&mut cursor, request, length).unwrap().body(), b"abcdef");
+        let error = read_request(&mut Buffered::new(Wire::memory(bytes.as_slice())), &limits).unwrap_err();
+        assert_eq!(error.status_code(), 413);
     }
 
     #[test]

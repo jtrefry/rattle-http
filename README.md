@@ -88,6 +88,7 @@ It answers one visitor at a time, to keep the example short. For a real server, 
 |---|---|
 | `Request`, `Response`, `Method`, `Uri`, `HeaderMap`, `StatusCode`, `Version` | The parts of an HTTP message |
 | `read_request`, `read_response` | Reads one message from a connection, up to the `Limits` that you set |
+| `read_request_start`, `read_request_body` | Reads a request in two steps. You can check who is calling, and how long the body is, before you read the body |
 | `write_request`, `write_response` | Sends one message |
 | `parse_request`, `parse_response`, `parse_request_head`, `parse_response_head` | The same for bytes that you already have |
 | `Client` | Calls other servers with `get`, `post` and `send`. Only `http://` addresses work |
