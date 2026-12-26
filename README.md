@@ -90,14 +90,15 @@ The public names follow the Rust [`http`](https://docs.rs/http) and [`hyper`](ht
 | `read_request`, `read_response` | One message from a connection, within `Limits` |
 | `write_request`, `write_response` | One message sent |
 | `parse_request`, `parse_response`, and `parse_request_head`, `parse_response_head` | The same from bytes you already have |
-| `Client` | Outbound calls: `get`, `post`, and `send`, to an `http://` `Url` |
+| `Client` | Outbound calls: `get`, `post`, and `send`, to an `http://` `Url`. `send_over` makes the call on a connection that you opened, and only that can reach an `https://` one |
 | `SetCookie`, `parse_cookies` | Cookies, safe unless you say otherwise |
 | `ChunkWriter` | A body sent in parts |
 | `ws::read_frame`, `ws::write_frame` | WebSocket frames (RFC 6455), and `ws::websocket_accept` for the handshake |
 | `Wire`, `Buffered` | A connection, or memory in tests, and the reader over it |
+| `Transport` | What to implement to read and write over another kind of connection, such as TLS |
 | `Mutex`, `Watched`, `spawn`, `log`, `print`, `Moment`, `unix_time`, `pause` | What a server needs in place of the standard library's own, which may panic. They come from [rattle-base](https://github.com/jtrefry/rattle-base), under the same names |
 
-`Wire` is one type and not a trait, since the standard `Read` and `Write` have methods that make no promise about panics, so code that uses them cannot be proved. `set_header` replaces a header by name.
+`Transport` stands in for the standard `Read` and `Write`, whose methods make no promise about panics, so code that uses them cannot be proved. `set_header` replaces a header by name.
 
 ### Bodies sent in parts
 
@@ -179,7 +180,7 @@ Rattle has no package registry, so an app names the folder of each library it us
 - **Rattle is a research preview.** Anthropic says it is not security audited and should not be used in production. The same goes for this library.
 - **What is proved:** memory safety, and that no function here can panic, whatever it is given. The rest is tested, not proved. Rattle's [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) says what its proofs rest on.
 - **Running out of memory** still ends the process.
-- **No TLS.** Put a proxy such as Caddy in front. The client refuses `https://` addresses.
+- **No TLS.** Put a proxy such as Caddy in front. The client refuses `https://` addresses, unless you give `send_over` a connection whose `is_secure` says that nobody on the way can read or change it.
 - **HTTP/1.1 only.** The client cannot read a chunked response yet.
 
 ## The family
