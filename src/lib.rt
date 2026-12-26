@@ -5,8 +5,8 @@
 //! Names follow the Rust `http` and `hyper` crates. This slice covers the
 //! Tiny API goals: method, path and query, headers, status, buffered and
 //! streamed bodies, cookies, keep-alive, Content-Length, chunked responses, size
-//! limits, read timeouts, outbound GET and POST over HTTP, and WebSocket
-//! frames.
+//! limits, read timeouts, and outbound GET and POST over HTTP. WebSocket frames
+//! are in `rattle-websocket`.
 //!
 //! The whole library is proved not to panic. The locks, threads, log and clock
 //! that a proved server needs are in `rattle-base`, and have their names here
@@ -32,7 +32,6 @@ mod uri;
 mod url;
 mod wire;
 mod write;
-pub mod ws;
 
 pub use base::{log, pause, print, spawn, unix_time, Moment, Mutex, MutexGuard, Watched};
 pub use body::Framing;

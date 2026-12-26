@@ -27,7 +27,6 @@ rattle_library(
         "uri-tests",
         "url-tests",
         "write-tests",
-        "ws-tests",
     ],
     deps = DEPS,
 )
